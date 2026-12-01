@@ -58,11 +58,15 @@ import kotlin.math.roundToInt
 object Desktop {
     var changed by mutableStateOf(0)
     fun onDataChanged() { changed++ }
+    /** Sale a ogni richiesta di mostrare la finestra (secondo avvio, clic sull'icona). */
+    var showRequest by mutableStateOf(0)
 }
 
 fun main(args: Array<String>) {
     // tutto in italiano, anche i testi di Java e Windows (date, menu, finestre di sistema)
     java.util.Locale.setDefault(java.util.Locale.ITALY)
+    // già aperta (anche solo nell'area di notifica)? Mostro quella e chiudo questo avvio
+    if ("--selftest" !in args && !SingleInstance.claim { Desktop.showRequest++ }) return
     // una volta sola, prima della finestra (prima veniva ripetuto a ogni ridisegno e duplicava le località)
     AppState.init()
     Log.start()
@@ -103,6 +107,8 @@ private fun app(args: Array<String>) = application {
     val tray = rememberTrayState()
     // avviato con Windows: parte nascosto nell'area di notifica
     var visible by remember { mutableStateOf("--tray" !in args) }
+    // un altro avvio ha chiesto di mostrare la finestra
+    LaunchedEffect(Desktop.showRequest) { if (Desktop.showRequest > 0) visible = true }
     val saved = remember { WindowPrefs.load() }
     val win = rememberWindowState(
         size = DpSize(saved.w.dp, saved.h.dp),
@@ -172,6 +178,13 @@ private fun app(args: Array<String>) = application {
         },
         state = win, visible = visible, title = "MLMeteo", icon = winIcon,
     ) {
+        // porta la finestra davanti (anche se era ridotta a icona)
+        LaunchedEffect(Desktop.showRequest, visible) {
+            if (Desktop.showRequest > 0 && visible) {
+                win.isMinimized = false
+                window.toFront(); window.requestFocus()
+            }
+        }
         DesktopTheme(colors) { App() }
     }
 }
