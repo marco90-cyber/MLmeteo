@@ -148,7 +148,7 @@ fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
 // ------------------------------------------------------------------ prossimi giorni
 
 /** Fondo e testo della pillola di un giorno, in base al tempo previsto. */
-private fun dayColors(code: Int, dark: Boolean): Pair<Color, Color> {
+fun dayColors(code: Int, dark: Boolean): Pair<Color, Color> {
     val (light, night) = when (skyOf(code)) {
         Sky.CLEAR, Sky.PARTLY -> Color(0xFFFFE9AE) to Color(0xFF5A4412)
         Sky.CLOUDY, Sky.FOG -> Color(0xFFDCE1EF) to Color(0xFF353C55)

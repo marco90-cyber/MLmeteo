@@ -352,7 +352,7 @@ object Widgets {
 
     // ------------------------------------------------------------------ disegno: strumenti comuni
 
-    private class Pen(val ctx: Context, val cfg: WidgetCfg, wDp: Int, hDp: Int, weather: Current? = null) {
+    private class Pen(val ctx: Context, val cfg: WidgetCfg, wDp: Int, hDp: Int, val weather: Current? = null) {
         val s = Prefs.loadSettings(ctx, withKeys = false)
         val c = colors(ctx, cfg, weather)
         val fmt = Fmt(s)
@@ -375,9 +375,86 @@ object Widgets {
             while (x.length > 1 && p.measureText("$x…") > maxW) x = x.dropLast(1)
             return "$x…"
         }
+        /** Numeri grandi, come nella Home. */
+        fun heavy(size: Float, color: Color, align: Paint.Align = Paint.Align.LEFT) = text(size, color, true, align).apply {
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+        }
+        /** Trasparenza scelta per il widget, applicata a un colore (le parti in rilievo restano un po' più piene). */
+        fun faded(color: Color, min: Int = 40) = color.copy(alpha = color.alpha * maxOf(cfg.opacity, min) / 100f)
         fun background() {
-            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.card.copy(alpha = c.card.alpha * cfg.opacity / 100f).toArgb() }
-            cv.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), dp(cfg.corner.toFloat()), dp(cfg.corner.toFloat()), bg)
+            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+            val r = dp(cfg.corner.toFloat())
+            val alpha = cfg.opacity / 100f
+            val top = c.card.copy(alpha = c.card.alpha * alpha)
+            val bottom = lerp(c.card, c.accent, if (c.dark) 0.14f else 0.07f).copy(alpha = c.card.alpha * alpha)
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF000000.toInt()
+                shader = android.graphics.LinearGradient(0f, 0f, w * 0.4f, h.toFloat(), top.toArgb(), bottom.toArgb(), android.graphics.Shader.TileMode.CLAMP)
+            }
+            cv.drawRoundRect(rect, r, r, bg)
+            if (weather != null && cfg.opacity > 0) {
+                cv.save()
+                cv.clipPath(Path().apply { addRoundRect(rect, r, r, Path.Direction.CW) })
+                sky(weather, alpha)
+                cv.restore()
+            }
+        }
+        /** Disegno leggero dietro ai dati: sole, stelle, nuvole, pioggia o neve. */
+        private fun sky(now: Current, alpha: Float) {
+            val kind = skyOf(now.code)
+            fun paint(color: Int, a: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; this.alpha = (255 * a * alpha).toInt().coerceIn(0, 255) }
+            val side = minOf(w, h).toFloat()
+            val white = 0xFFFFFFFF.toInt()
+            if (kind == Sky.CLEAR || kind == Sky.PARTLY) {
+                if (now.isDay) {
+                    val sun = 0xFFFFC64A.toInt()
+                    cv.drawCircle(w * 0.88f, 0f, side * 0.62f, paint(sun, 0.16f))
+                    cv.drawCircle(w * 0.88f, 0f, side * 0.38f, paint(sun, 0.18f))
+                } else {
+                    for (i in 0 until 22) {
+                        val x = ((i * 73 + 29) % 100) / 100f * w
+                        val y = ((i * 41 + 7) % 100) / 100f * h
+                        cv.drawCircle(x, y, dp(if (i % 3 == 0) 1.6f else 1f), paint(white, 0.35f))
+                    }
+                }
+            }
+            if (kind != Sky.CLEAR) {
+                val cloud = paint(white, if (c.dark) 0.06f else 0.38f)
+                fun puff(x: Float, y: Float, s: Float) {
+                    val path = Path().apply {
+                        addCircle(x, y, s * 0.55f, Path.Direction.CW)
+                        addCircle(x + s * 0.65f, y - s * 0.3f, s * 0.7f, Path.Direction.CW)
+                        addCircle(x + s * 1.35f, y, s * 0.55f, Path.Direction.CW)
+                        addRect(x, y, x + s * 1.35f, y + s * 0.55f, Path.Direction.CW)
+                    }
+                    cv.drawPath(path, cloud)
+                }
+                puff(w * 0.58f, side * 0.16f, side * 0.2f)
+                puff(-side * 0.1f, h * 0.62f, side * 0.17f)
+            }
+            if (kind == Sky.RAIN || kind == Sky.DRIZZLE || kind == Sky.STORM) {
+                val drop = paint(if (c.dark) 0xFF9CC4FF.toInt() else 0xFF2F78C8.toInt(), 0.28f).apply { strokeWidth = dp(1.5f); strokeCap = Paint.Cap.ROUND }
+                for (i in 0 until 26) {
+                    val x = ((i * 61 + 13) % 100) / 100f * w
+                    val y = ((i * 37 + 3) % 100) / 100f * h
+                    cv.drawLine(x, y, x - dp(3f), y + dp(9f), drop)
+                }
+            }
+            if (kind == Sky.SNOW) {
+                for (i in 0 until 26) {
+                    val x = ((i * 53 + 17) % 100) / 100f * w
+                    val y = ((i * 31 + 11) % 100) / 100f * h
+                    cv.drawCircle(x, y, dp(2f), paint(white, 0.6f))
+                }
+            }
+        }
+        /** Riquadro con gli angoli arrotondati; [stroke] disegna solo il bordo. */
+        fun box(l: Float, t: Float, r: Float, b: Float, color: Color, radius: Float, stroke: Boolean = false) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color.toArgb()
+                if (stroke) { style = Paint.Style.STROKE; strokeWidth = dp(2f) }
+            }
+            cv.drawRoundRect(RectF(l, t, r, b), dp(radius), dp(radius), paint)
         }
         fun pill(l: Float, t: Float, r: Float, b: Float, color: Color) {
             cv.drawRoundRect(RectF(l, t, r, b), (b - t) / 2, (b - t) / 2, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color.toArgb() })
@@ -419,7 +496,7 @@ object Widgets {
             cv.drawBitmap(icon(cur.code, cur.isDay, ic, s.iconSet, c), pad, (h - ic) / 2f, null)
             var x = pad + ic + dp(10f)
             val tSize = (hDp * 0.42f).coerceIn(22f, 44f)
-            val tp = p.text(tSize, c.ink, true)
+            val tp = p.heavy(tSize, c.ink)
             val temp = fmt.temp(cur.temp)
             val base = h / 2f + dp(tSize * 0.35f)
             cv.drawText(temp, x, base, tp)
@@ -508,7 +585,7 @@ object Widgets {
             val firstRow = gr.caps.indexOfFirst { it > 0 }
             (if (firstRow == 0) gr.left + gr.offs[0] - dp(10f) else gr.left - dp(12f)) - pad
         } else w - pad * 2 - refreshSpace - (if (alertOn) dp(34f) else 0f)
-        val name16 = p.text(16f, c.ink, true).measureText(place.name).coerceAtLeast(1f)
+        val name16 = p.heavy(16f, c.ink).measureText(place.name).coerceAtLeast(1f)
         val autoName = (16f * (nameMax - updW) / name16).coerceIn(16f, 16f * 1.4f)
         val nameSp = autoName * sName; val nameSpP = autoName * sNameP
         val grow = nameSpP / 16f
@@ -549,7 +626,7 @@ object Widgets {
         val tempStr = fmt.temp(cur.temp)
         val leftW = if (gr != null) gr.left - pad - dp(12f) else w - pad * 2 - (if (wDp >= 240) dp(110f) else 0f)
         // quanto è largo il blocco per ogni pixel di altezza (icona e testo crescono insieme)
-        val probeP = p.text(100f * sTempP / sMaxP * 1.18f, c.ink, true)
+        val probeP = p.heavy(100f * sTempP / sMaxP * 1.18f, c.ink)
         val widthPerPx = sIconP / sMaxP + probeP.measureText(tempStr) / dp(100f)
         val maxBlockDp = ((leftW - dp(12f)) / widthPerPx / p.scale).coerceAtLeast(0f)
         // lo spazio che avanza ingrandisce prima icona e temperatura, poi va tra le parti
@@ -564,7 +641,7 @@ object Widgets {
         val updTop = pad + gap / 2
         var y = updTop + dp(updLineDp) + dp(nameSpP)
         val headerTop = updTop
-        val nameP = p.text(nameSp, c.ink, true)
+        val nameP = p.heavy(nameSp, c.ink)
         // con la sovrapposizione il nome non viene tagliato
         val nameTxt = if (ov) place.name else p.fit(nameP, place.name, (nameMax - updW).coerceAtLeast(dp(40f)))
         cv.drawText(nameTxt, pad, y, nameP)
@@ -584,7 +661,7 @@ object Widgets {
             val bh = dp(blockDp)
             var icPx = bh * sIconP / sMaxP
             var tsDp = blockDp * 1.18f * sTempP / sMaxP
-            val need = icPx + dp(12f) + p.text(tsDp, c.ink, true).measureText(tempStr)
+            val need = icPx + dp(12f) + p.heavy(tsDp, c.ink).measureText(tempStr)
             if (need > leftW && need > 0) {
                 // non entra in larghezza: rimpiccioliscono entrambi nella stessa misura
                 val k = ((leftW - dp(12f)) / (need - dp(12f))).coerceIn(0.3f, 1f)
@@ -592,7 +669,7 @@ object Widgets {
             }
             // sovrapposizione: si ingrandiscono dal centro del loro spazio, anche sopra gli altri
             if (ov) { icPx *= sIcon; tsDp *= sTemp }
-            val tp = p.text(tsDp, c.ink, true)
+            val tp = p.heavy(tsDp, c.ink)
             val ic = icPx.toInt().coerceAtLeast(1)
             cv.drawBitmap(icon(cur.code, cur.isDay, ic, s.iconSet, c), pad, y + (bh - ic) / 2f, null)
             val r8 = android.graphics.Rect(); tp.getTextBounds("8", 0, 1, r8)
@@ -615,9 +692,17 @@ object Widgets {
                 val tx = tX + tp.measureText(tempStr) + dp(14f)
                 val availR = w - tx - pad
                 if (availR > dp(70f)) {
-                    val condP = p.text(14f * sCond, c.ink)
-                    cv.drawText(if (ov) conditionText(cur.code, cur.isDay) else p.fit(condP, conditionText(cur.code, cur.isDay), availR),
-                        tx, y + bh / 2f + condP.textSize * 0.35f, condP)
+                    val condP = p.text(13f * sCond, c.inkDim)
+                    val cond = conditionText(cur.code, cur.isDay)
+                    val condTxt = if (ov) cond else p.fit(condP, cond, availR)
+                    val today = f.days.firstOrNull()
+                    if (today != null && blockDp >= 50f) {
+                        val mp = p.text(13f, c.ink, true)
+                        val mid = y + bh / 2f
+                        cv.drawText(p.fit(mp, "MAX ${fmt.temp(today.tMax)}", availR), tx, mid - dp(11f), mp)
+                        cv.drawText(p.fit(mp, "MIN ${fmt.temp(today.tMin)}", availR), tx, mid + dp(6f), mp)
+                        cv.drawText(condTxt, tx, mid + dp(22f), condP)
+                    } else cv.drawText(condTxt, tx, y + bh / 2f + condP.textSize * 0.35f, condP)
                 }
             }
             y += bh + dp(10f) + gap
@@ -644,7 +729,7 @@ object Widgets {
 
         // --- pillole (ore e giorni): etichetta, icona, temperatura, % e mm di pioggia
         val rainBlue = Color(0xFF6CB8FF)
-        class PillItem(val label: String, val code: Int, val isDay: Boolean, val temp: String, val prob: Double, val mm: Double)
+        class PillItem(val label: String, val code: Int, val isDay: Boolean, val temp: String, val prob: Double, val mm: Double, val daily: Boolean = false)
         fun pills(items: List<PillItem>, small: Boolean, highlightFirst: Boolean, isz: Float, ts: Float) {
             val hh = dp(if (small) smallDp(isz, ts) else fullDp(isz, ts))
             val colDp = (if (small) 46f else 52f) * maxOf(ts, isz * 0.85f, 1f)
@@ -654,21 +739,27 @@ object Widgets {
             items.take(n).forEachIndexed { i, item ->
                 val cx = pad + colW * i + colW / 2
                 val hl = highlightFirst && i == 0
-                if (hl) p.pill(cx - colW / 2 + dp(2f), y, cx + colW / 2 - dp(2f), y + hh, c.accentContainer)
-                else if (!small) p.pill(cx - colW / 2 + dp(2f), y, cx + colW / 2 - dp(2f), y + hh, c.card2.copy(alpha = c.card2.alpha * maxOf(cfg.opacity, 40) / 100f))
-                val ink = if (hl) c.onAccentContainer else c.ink
+                val l = cx - colW / 2 + dp(2f); val r = cx + colW / 2 - dp(2f)
+                // i giorni hanno il colore del tempo previsto (oggi con il bordo), nelle ore è evidenziata solo la prima
+                val day = if (item.daily) dayColors(item.code, c.dark) else null
+                if (day != null) {
+                    p.box(l, y, r, y + hh, p.faded(day.first, 60), 16f)
+                    if (hl) p.box(l, y, r, y + hh, c.ink, 16f, stroke = true)
+                } else if (hl) p.box(l, y, r, y + hh, c.accentContainer, 16f)
+                val ink = day?.second ?: if (hl) c.onAccentContainer else c.ink
+                val strong = day != null || hl
                 var yy = y + dp((if (small) 14f else 16f) * ts)
-                cv.drawText(item.label, cx, yy, p.text(11f * ts, if (hl) ink else c.inkDim, align = Paint.Align.CENTER))
+                cv.drawText(item.label, cx, yy, p.text(11f * ts, if (strong) ink else c.inkDim, strong, Paint.Align.CENTER))
                 yy += dp(4f * ts)
                 val hi = dp((if (small) 24f else 32f) * isz).toInt()
                 cv.drawBitmap(icon(item.code, item.isDay, hi, s.iconSet, c), cx - hi / 2f, yy, null)
                 yy += hi + dp((if (small) 13f else 15f) * ts)
-                cv.drawText(item.temp, cx, yy, p.text(13f * ts, ink, true, Paint.Align.CENTER))
+                cv.drawText(item.temp, cx, yy, p.heavy(14f * ts, ink, Paint.Align.CENTER))
                 if (!small) {
                     yy += dp(14f * ts)
-                    if (item.prob.ok() && item.prob >= 1) cv.drawText("${item.prob.roundToInt()}%", cx, yy, p.text(10f * ts, if (hl) ink else c.accent, true, Paint.Align.CENTER))
+                    if (item.prob.ok() && item.prob >= 1) cv.drawText("${item.prob.roundToInt()}%", cx, yy, p.text(10f * ts, if (strong) ink else c.accent, true, Paint.Align.CENTER))
                     yy += dp(12f * ts)
-                    if ((item.mm.ok() && item.mm >= 0.05) || (item.prob.ok() && item.prob >= 1)) cv.drawText(p.fit(p.text(10f * ts, rainBlue, true), fmt.rain(if (item.mm.ok()) item.mm else 0.0), colW - dp(4f)), cx, yy, p.text(10f * ts, rainBlue, true, Paint.Align.CENTER))
+                    if ((item.mm.ok() && item.mm >= 0.05) || (item.prob.ok() && item.prob >= 1)) cv.drawText(p.fit(p.text(10f * ts, rainBlue, true), fmt.rain(if (item.mm.ok()) item.mm else 0.0), colW - dp(4f)), cx, yy, p.text(10f * ts, if (day != null) ink else rainBlue, true, Paint.Align.CENTER))
                 }
             }
         }
@@ -726,7 +817,7 @@ object Widgets {
             pills(f.days.take(12).map { d ->
                 val name = if (d.date == todayDate) "Oggi"
                     else d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() }.trimEnd('.')
-                PillItem(name, d.code, true, fmt.temp(d.tMax), d.precipProb, d.precipSum)
+                PillItem(name, d.code, true, fmt.temp(d.tMax), d.precipProb, d.precipSum, daily = true)
             }, daysDp < fullDp(dIsP, dTsP) - 0.5f, f.days.firstOrNull()?.date == todayDate, dIs, dTs)
             y += dp(daysDp) + dp(10f)
             closeZone("days", h.toFloat())
@@ -790,13 +881,14 @@ object Widgets {
         val maxProb = hrs.mapNotNull { x -> x.precipProb.takeIf { it.ok() } }.maxOrNull()
         val rightSpace = if (wDp >= 140) dp(72f) else 0f
         val title = if (wDp >= 260) "Pioggia · ${place.name}" else "Pioggia"
-        cv.drawText(p.fit(p.text(14f, c.ink, true), title, w - pad * 2 - rightSpace), pad, pad + dp(14f), p.text(14f, c.ink, true))
+        cv.drawText(p.fit(p.heavy(15f, c.ink), title, w - pad * 2 - rightSpace), pad, pad + dp(14f), p.heavy(15f, c.ink))
         val sub = fmt2(p.fmt, total) + (maxProb?.let { " · max ${it.roundToInt()}%" } ?: "")
         cv.drawText(p.fit(p.text(11f, c.inkDim), sub, w - pad * 2 - rightSpace), pad, pad + dp(30f), p.text(11f, c.inkDim))
         val axisW = dp(34f)
         val left = pad + axisW; val right = w - pad
         val top = pad + dp(44f); val bottom = h - pad - dp(16f)
         if (bottom - top < dp(24f) || hrs.size < 2) return p.bmp
+        p.box(pad * 0.5f, top - dp(8f), w - pad * 0.5f, h - pad * 0.4f, p.faded(c.card2.copy(alpha = 0.6f), 0), 16f)
         val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.outline.toArgb(); strokeWidth = dp(1f) }
         listOf(0f, 0.5f, 1f).forEachIndexed { i, fr ->
             val yy = top + (bottom - top) * fr
@@ -848,12 +940,14 @@ object Widgets {
             p.cv.drawText("—", p.w / 2f, p.h / 2f + p.dp(8f), p.text(22f, c.ink, true, Paint.Align.CENTER))
             return p.bmp
         }
-        val ic = (side * 0.48f).toInt()
-        val tSize = (minOf(wDp, hDp) * 0.24f).coerceIn(12f, 40f)
-        val total = ic + p.dp(tSize)
+        val ic = (side * 0.44f).toInt()
+        val tSize = (minOf(wDp, hDp) * 0.28f).coerceIn(13f, 46f)
+        val today = f.days.firstOrNull()?.takeIf { minOf(wDp, hDp) >= 90 }
+        val total = ic + p.dp(tSize) + (if (today != null) p.dp(15f) else 0f)
         val top = (p.h - total) / 2f
         p.cv.drawBitmap(icon(f.current.code, f.current.isDay, ic, p.s.iconSet, c), (p.w - ic) / 2f, top, null)
-        p.cv.drawText(p.fmt.temp(f.current.temp), p.w / 2f, top + ic + p.dp(tSize * 0.92f), p.text(tSize, c.ink, true, Paint.Align.CENTER))
+        p.cv.drawText(p.fmt.temp(f.current.temp), p.w / 2f, top + ic + p.dp(tSize * 0.92f), p.heavy(tSize, c.ink, Paint.Align.CENTER))
+        if (today != null) p.cv.drawText("${p.fmt.temp(today.tMax)} / ${p.fmt.temp(today.tMin)}", p.w / 2f, top + ic + p.dp(tSize + 13f), p.text(11f, c.inkDim, true, Paint.Align.CENTER))
         return p.bmp
     }
 
@@ -925,6 +1019,13 @@ object Widgets {
         cv.drawCircle(w / 2f, h / 2f, p.dp(7f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
         cv.drawCircle(w / 2f, h / 2f, p.dp(5f), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.accent.toArgb() })
         cv.restore()
+        // località
+        if (hDp >= 100 && wDp >= 140) {
+            val np = p.heavy(13f, c.ink)
+            val name = p.fit(np, place.name, w - p.dp(90f))
+            p.box(p.dp(8f), p.dp(8f), p.dp(28f) + np.measureText(name), p.dp(36f), c.card.copy(alpha = 0.9f), 14f)
+            cv.drawText(name, p.dp(18f), p.dp(27f), np)
+        }
         // etichetta
         val label = when {
             !inside -> "Radar disponibile solo in Italia"
