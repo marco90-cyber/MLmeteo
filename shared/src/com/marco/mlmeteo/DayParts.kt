@@ -11,7 +11,11 @@ enum class PartKind(val title: String, val from: Int, val to: Int) {
     MORNING("Mattina", 6, 12), AFTERNOON("Pomeriggio", 12, 18), EVENING("Sera", 18, 23), NIGHT("Notte", 23, 6)
 }
 
-data class DayPart(val kind: PartKind, val date: LocalDate, val temp: Double, val code: Int, val rainy: Boolean)
+data class DayPart(
+    val kind: PartKind, val date: LocalDate, val temp: Double, val code: Int, val rainy: Boolean,
+    /** Probabilità di pioggia più alta della fascia (%) e millimetri totali; NaN se la fonte non li dà. */
+    val prob: Double, val mm: Double,
+)
 
 fun partKindOf(hour: Int): PartKind = when (hour) {
     in 6..11 -> PartKind.MORNING
@@ -37,7 +41,9 @@ fun dayParts(hours: List<Hour>, count: Int = 3): List<DayPart> =
         // se piove per almeno un terzo della fascia conta il tempo peggiore, altrimenti il più frequente
         val code = if (wet.size * 3 >= list.size) wet.maxOf { it.code }
             else list.groupingBy { it.code }.eachCount().maxByOrNull { it.value }!!.key
-        DayPart(key.second, key.first, temp, code, wet.size * 3 >= list.size)
+        val prob = list.map { it.precipProb }.filter { it.ok() }.maxOrNull() ?: Double.NaN
+        val rain = list.map { it.precip }.filter { it.ok() }
+        DayPart(key.second, key.first, temp, code, wet.size * 3 >= list.size, prob, if (rain.isEmpty()) Double.NaN else rain.sum())
     }
 
 /** Cosa mettersi, dalla temperatura in °C. */

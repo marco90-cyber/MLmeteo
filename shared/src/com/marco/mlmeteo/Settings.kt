@@ -55,7 +55,7 @@ data class Settings(
     /** Tutta la grafica cambia colore in base al meteo (e alla notte). */
     val weatherColors: Boolean = true,
     /** Consiglio su cosa indossare nelle fasce della giornata. */
-    val clothingTips: Boolean = true,
+    val clothingTips: Boolean = false,
     val iconSet: Int = 1,
     val homeOrder: List<String> = DefaultHomeOrder,
     val hidden: Set<String> = emptySet(),

@@ -69,7 +69,7 @@ object Prefs {
             mode = p.getString("mode", d.mode) ?: d.mode,
             weatherTint = p.getBoolean("weatherTint", d.weatherTint),
             weatherColors = p.getBoolean("weatherColors", d.weatherColors),
-            clothingTips = p.getBoolean("clothingTips", d.clothingTips),
+            clothingTips = p.getBoolean("clothingTips2", d.clothingTips),
             iconSet = validIconSet(p.getInt("iconSet", d.iconSet)),
             homeOrder = (p.getString("homeOrder", null)?.takeIf { p.getBoolean("ui2", false) }?.split(',')?.filter { it.isNotBlank() }) ?: d.homeOrder,
             hidden = (p.getString("hidden", "") ?: "").split(',').filter { it.isNotBlank() }.toSet(),
@@ -134,7 +134,7 @@ object Prefs {
             .putString("mode", s.mode)
             .putBoolean("weatherTint", s.weatherTint)
             .putBoolean("weatherColors", s.weatherColors)
-            .putBoolean("clothingTips", s.clothingTips)
+            .putBoolean("clothingTips2", s.clothingTips)
             .putBoolean("ui2", true)
             .putInt("iconSet", s.iconSet)
             .putString("homeOrder", s.homeOrder.joinToString(","))

@@ -38,6 +38,7 @@ import java.time.LocalDateTime
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Condivide il meteo di adesso come testo. */
 fun shareWeather(place: Place, f: Forecast, fmt: Fmt) {
@@ -82,6 +83,7 @@ fun DayPartsCard(f: Forecast, fmt: Fmt) {
                 Text(fmt.temp(p.temp), color = look.ink, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
                 Text(conditionText(p.code, dayLight), color = look.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold,
                     maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                RainBox(p, fmt, look.ink, Color.White.copy(alpha = if (dayLight) 0.45f else 0.18f))
                 val tip = clothingFor(p.temp, p.rainy)
                 if (AppState.settings.clothingTips && tip.isNotEmpty()) {
                     Text(
@@ -91,6 +93,30 @@ fun DayPartsCard(f: Forecast, fmt: Fmt) {
                     )
                 }
             }
+        }
+    }
+}
+
+/** Pioggia della fascia, secondo la scelta fatta nelle unità: probabilità, millimetri o entrambe. */
+@Composable
+private fun RainBox(p: DayPart, fmt: Fmt, ink: Color, bg: Color) {
+    val display = AppState.settings.rainDisplay
+    val prob = if (p.prob.ok()) "${p.prob.roundToInt()}%" else null
+    val mm = if (p.mm.ok()) fmt.rain(p.mm) else null
+    // se la fonte non ha il dato scelto si mostra l'altro
+    val lines = when (display) {
+        "mm" -> listOfNotNull(mm ?: prob)
+        "both" -> listOfNotNull(prob, mm)
+        else -> listOfNotNull(prob ?: mm)
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 6.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.WaterDrop, contentDescription = "Pioggia", tint = ink, modifier = Modifier.size(14.dp))
+        Gap(4)
+        Column {
+            lines.ifEmpty { listOf("—") }.forEach { Text(it, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
         }
     }
 }
