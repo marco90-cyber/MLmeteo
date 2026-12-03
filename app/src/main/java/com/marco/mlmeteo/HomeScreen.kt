@@ -432,13 +432,13 @@ private fun SourceLine(f: Forecast) {
     Text(
         "Dati meteo: ${f.sourceName} (via Open-Meteo / api.met.no) · Radar: ${radar.title.substringBefore(" (")} · Aria: Copernicus CAMS",
         color = c.inkDim, fontSize = 12.sp, textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().clickable { Nav.go(Screen.SOURCES) }.padding(4.dp),
+        modifier = Modifier.fillMaxWidth().uiCard().clickable { Nav.go(Screen.SOURCES) }.padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
 
 @Composable
 private fun CardTitle(text: String) {
-    Text(text, color = LocalAppColors.current.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    Text(text, color = LocalAppColors.current.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
 }
 
 /** Orologio per le icone animate delle ore e dei giorni (secondi). 0 se le animazioni sono spente. */
@@ -674,7 +674,8 @@ private fun RadarPreviewCard(place: Place) {
             Gap(8)
             CardTitle("Radar")
             Spacer(Modifier.weight(1f))
-            Text("Apri", color = c.inkDim, fontSize = 13.sp)
+            Text("Apri ›", color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2).padding(horizontal = 14.dp, vertical = 8.dp))
         }
         Box(Modifier.fillMaxWidth().height(180.dp).padding(start = 12.dp, end = 12.dp, bottom = 12.dp).clip(RoundedCornerShape(18.dp))) {
             RadarPreview(place)
@@ -684,14 +685,34 @@ private fun RadarPreviewCard(place: Place) {
 
 // ------------------------------------------------------------------ card piccole
 
+/** Colore di ogni card piccola, riconosciuta dal titolo. */
+private fun metricColor(title: String): Color = when {
+    title.startsWith("Umid") -> Color(0xFF29A9E0)
+    title.startsWith("Vento") -> Color(0xFF2FB59A)
+    title.startsWith("Pioggia") -> Color(0xFF3D7BE0)
+    title.contains("UV") -> Color(0xFFFF9D2E)
+    title.startsWith("Pression") -> Color(0xFF9B6FD6)
+    title.startsWith("Visib") -> Color(0xFF8294B8)
+    title.contains("aria") -> Color(0xFF55B867)
+    title.startsWith("Luna") -> Color(0xFF6672D8)
+    title.startsWith("Pollin") -> Color(0xFFA8B83C)
+    title.startsWith("Mare") -> Color(0xFF1596B8)
+    else -> Color(0xFF6F7FA8)
+}
+
+/** Sfumatura leggera dall'alto, sopra il colore della scheda. */
+private fun tintBrush(color: Color, dark: Boolean) = androidx.compose.ui.graphics.Brush.verticalGradient(
+    listOf(color.copy(alpha = if (dark) 0.34f else 0.28f), color.copy(alpha = 0.06f)),
+)
+
 @Composable
 private fun Small(title: String, content: @Composable () -> Unit) {
     val c = LocalAppColors.current
     Column(
-        Modifier.fillMaxWidth().height(152.dp).uiCard().padding(16.dp),
+        Modifier.fillMaxWidth().height(152.dp).uiCard().background(tintBrush(metricColor(title), c.dark)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(title, color = c.inkDim, fontSize = 13.sp)
+        Text(title.uppercase(Locale.ITALY), color = c.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         content()
     }
 }
@@ -700,7 +721,7 @@ private fun Small(title: String, content: @Composable () -> Unit) {
 private fun Big(text: String, unit: String = "") {
     val c = LocalAppColors.current
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(text, color = c.ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text(text, color = c.ink, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
         if (unit.isNotBlank()) {
             Gap(6)
             Text(unit, color = c.inkDim, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 4.dp))
@@ -875,9 +896,9 @@ private fun SunCard(f: Forecast, fmt: Fmt) {
     val progress = if (sr != null && ss != null) {
         (Duration.between(sr, now).seconds.toFloat() / Duration.between(sr, ss).seconds.toFloat()).coerceIn(0f, 1f)
     } else 0f
-    CardBox {
-        Text("Sole", color = c.inkDim, fontSize = 13.sp)
-        val night = sr != null && ss != null && (now.isAfter(ss) || now.isBefore(sr))
+    val night = sr != null && ss != null && (now.isAfter(ss) || now.isBefore(sr))
+    Column(Modifier.fillMaxWidth().uiCard().background(tintBrush(if (night) Color(0xFF5562C4) else Color(0xFFFFA62E), c.dark)).padding(16.dp)) {
+        CardTitle("Sole")
         val nightProgress = if (night && sr != null && ss != null) {
             // dal tramonto all'alba (circa 24 ore - durata del giorno)
             val dayLen = Duration.between(sr, ss).seconds.toFloat()
@@ -920,8 +941,8 @@ private fun SunCard(f: Forecast, fmt: Fmt) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Alba ${fmt.time(sr)}", color = c.ink, fontSize = 15.sp)
-            Text("Tramonto ${fmt.time(ss)}", color = c.ink, fontSize = 15.sp)
+            Text("Alba ${fmt.time(sr)}", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Tramonto ${fmt.time(ss)}", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1105,7 +1126,7 @@ private fun AlertsBanner(place: Place) {
     val top = list.first()
     val (bg, fg) = alertColors(top.level, c.dark)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(bg).clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(bg).clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(alertIcon(top), contentDescription = null, tint = fg)
@@ -1207,7 +1228,7 @@ private fun RainChartCard(f: Forecast, fmt: Fmt) {
     }
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Pioggia nelle prossime 24 ore", color = c.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Box(Modifier.weight(1f)) { CardTitle("Pioggia nelle prossime 24 ore") }
             val i = sel
             if (i != null) {
                 val h = hours[i]

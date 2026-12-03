@@ -54,11 +54,10 @@ fun Page(
 ) {
     val c = LocalAppColors.current
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { Nav.back() }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Indietro", tint = c.ink)
-            }
-            Text(title, color = c.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") { Nav.back() }
+            Gap(12)
+            Text(title, color = c.ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).navigationBarsPadding(),
@@ -73,7 +72,7 @@ fun Page(
 @Composable
 fun SectionTitle(text: String) {
     val c = LocalAppColors.current
-    Text(text, color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
+    Text(text.uppercase(java.util.Locale.ITALY), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
 }
 
 @Composable
@@ -110,7 +109,7 @@ fun Divider() {
 @Composable
 fun IconBubble(icon: ImageVector) {
     val c = LocalAppColors.current
-    Box(Modifier.size(40.dp).clip(CircleShape).background(c.accentContainer), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(c.accentContainer), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = c.onAccentContainer, modifier = Modifier.size(22.dp))
     }
 }
@@ -134,7 +133,7 @@ fun SettingRow(
     ) {
         if (icon != null) IconBubble(icon)
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) c.ink else c.inkDim, fontSize = 16.sp)
+            Text(title, color = if (enabled) c.ink else c.inkDim, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             if (!subtitle.isNullOrBlank()) Text(subtitle, color = c.inkDim, fontSize = 13.sp)
         }
         trailing?.invoke()

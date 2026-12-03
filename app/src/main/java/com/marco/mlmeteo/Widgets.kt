@@ -231,7 +231,7 @@ object Widgets {
             }
             // aggiorna
             val showRefresh = kind != WidgetKind.MINI && wDp >= 140 && hDp >= 56
-            val c = colors(ctx, cfg)
+            val c = colors(ctx, cfg, place?.let { ForecastStore.load(ctx, it.id)?.current })
             rv.setOnClickPendingIntent(R.id.widget_refresh, action(ctx, id, "refresh", 6))
             rv.setInt(R.id.widget_refresh, "setColorFilter", (if (busy) c.accent else c.inkDim).toArgb())
             rv.setViewVisibility(R.id.widget_refresh, if (showRefresh) View.VISIBLE else View.GONE)
@@ -290,12 +290,17 @@ object Widgets {
 
     // ------------------------------------------------------------------ colori
 
-    fun colors(ctx: Context, cfg: WidgetCfg): AppColors {
+    fun colors(ctx: Context, cfg: WidgetCfg, weather: Current? = null): AppColors {
         val s = Prefs.loadSettings(ctx, withKeys = false)
         val sysDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val appDark = when (s.mode) { "light" -> false; "dark", "amoled" -> true; else -> sysDark }
         val dark = when (cfg.textMode) { "light" -> true; "dark" -> false; else -> appDark }
         val wallpaper = if (Build.VERSION.SDK_INT >= 31) Color(ctx.getColor(android.R.color.system_accent1_200)) else null
+        // "Come l'app" con "Colori dal meteo": il widget segue il tempo della sua località
+        if (cfg.colorMode == "app" && s.weatherColors && weather != null) {
+            val night = !weather.isDay && s.mode != "light" && cfg.textMode == "auto"
+            return weatherColors(weather.code, weather.isDay, dark || night, s.mode == "amoled" && dark && cfg.textMode == "auto")
+        }
         val accent = when (cfg.colorMode) {
             "wallpaper" -> wallpaper ?: Color(s.manualColor)
             "custom" -> Color(cfg.customColor)
@@ -347,9 +352,9 @@ object Widgets {
 
     // ------------------------------------------------------------------ disegno: strumenti comuni
 
-    private class Pen(val ctx: Context, val cfg: WidgetCfg, wDp: Int, hDp: Int) {
+    private class Pen(val ctx: Context, val cfg: WidgetCfg, wDp: Int, hDp: Int, weather: Current? = null) {
         val s = Prefs.loadSettings(ctx, withKeys = false)
-        val c = colors(ctx, cfg)
+        val c = colors(ctx, cfg, weather)
         val fmt = Fmt(s)
         val scale = bitmapScale(wDp, hDp, ctx.resources.displayMetrics.density)
         val w = (wDp * scale).toInt().coerceAtLeast(10)
@@ -386,7 +391,7 @@ object Widgets {
      * (meteo attuale, dati extra, ore, grafico pioggia, giorni).
      */
     private fun drawWeatherWidget(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Rendered {
-        val p = Pen(ctx, cfg, wDp, hDp)
+        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
         val c = p.c; val fmt = p.fmt; val s = p.s; val w = p.w; val h = p.h; val cv = p.cv
         fun dp(v: Float) = p.dp(v)
         p.background()
@@ -769,7 +774,7 @@ object Widgets {
 
     /** Probabilità di pioggia (area) e millimetri (barre) nelle prossime ore: più è largo, più ore. */
     private fun drawRainWidget(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp)
+        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
         val c = p.c; val cv = p.cv; val w = p.w; val h = p.h
         fun dp(v: Float) = p.dp(v)
         p.background()
@@ -835,7 +840,7 @@ object Widgets {
     // ------------------------------------------------------------------ mini 1×1
 
     private fun drawMini(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, f: Forecast?): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp)
+        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
         val c = p.c
         p.background()
         val side = minOf(p.w, p.h).toFloat()
@@ -863,7 +868,7 @@ object Widgets {
 
     /** Mappa centrata sulla località con l'ultima immagine del radar. Più è grande, più zona mostra. */
     private fun drawRadar(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, busy: Boolean): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp)
+        val p = Pen(ctx, cfg, wDp, hDp, place?.let { ForecastStore.load(ctx, it.id)?.current })
         val c = p.c; val cv = p.cv; val w = p.w; val h = p.h
         val clip = Path().apply { addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), p.dp(cfg.corner.toFloat()), p.dp(cfg.corner.toFloat()), Path.Direction.CW) }
         cv.save()
