@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -26,7 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 
-enum class Screen { HOME, SOURCES, PLACES, SETTINGS, APPEARANCE, HOME_ITEMS, UNITS, NOTIFICATIONS, API_KEYS, INFO, RADAR, WIDGETS }
+enum class Screen { HOME, SOURCES, PLACES, SETTINGS, APPEARANCE, HOME_ITEMS, UNITS, NOTIFICATIONS, API_KEYS, INFO, RADAR, WIDGETS, HOURLY }
 
 object Nav {
     val stack = mutableStateListOf(Screen.HOME)
@@ -70,8 +71,17 @@ fun Root() {
     val s = AppState.settings
     val places = AppState.places
     val current = places.getOrNull(Nav.page)?.let { AppState.forecasts[it.id] }
-    MLTheme(s, weatherTintFor(current?.current?.code, current?.current?.isDay ?: true)) {
+    MLTheme(s, weatherTintFor(current?.current?.code, current?.current?.isDay ?: true), current?.current) {
         val c = LocalAppColors.current
+        // icone della barra di stato leggibili anche quando i colori del meteo diventano scuri
+        val view = androidx.compose.ui.platform.LocalView.current
+        SideEffect {
+            (view.context as? android.app.Activity)?.window?.let { w ->
+                val bars = androidx.core.view.WindowCompat.getInsetsController(w, view)
+                bars.isAppearanceLightStatusBars = !c.dark
+                bars.isAppearanceLightNavigationBars = !c.dark
+            }
+        }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             AppState.locate()
             AppState.refreshAll()
@@ -115,6 +125,7 @@ fun Root() {
                     Screen.INFO -> InfoScreen()
                     Screen.RADAR -> RadarScreen()
                     Screen.WIDGETS -> WidgetsScreen()
+                    Screen.HOURLY -> HourlyScreen()
                 }
             }
             AppUpdateHost()

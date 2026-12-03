@@ -32,11 +32,15 @@ fun themeAccent(s: Settings, dark: Boolean): Color {
 }
 
 @Composable
-fun MLTheme(s: Settings, tint: Color?, content: @Composable () -> Unit) {
+fun MLTheme(s: Settings, tint: Color?, weather: Current? = null, content: @Composable () -> Unit) {
     val dark = isDarkMode(s)
     val accent = themeAccent(s, true)
     val c0 = buildColors(dark, s.mode == "amoled", accent, if (s.weatherTint) tint else null)
-    val c = styleColors(s.uiStyle, c0)
+    val styled = styleColors(s.uiStyle, c0)
+    // colori dal meteo: di notte diventano scuri (tranne se è stato scelto il tema chiaro)
+    val c = if (s.weatherColors && weather != null) {
+        weatherColors(weather.code, weather.isDay, dark || (!weather.isDay && s.mode != "light"), s.mode == "amoled")
+    } else styled
     val st = uiStyleOf(s.uiStyle).let { if (it.id == "fluent") it.copy(border = c.outline) else it }
     val scheme = if (c.dark) {
         darkColorScheme(

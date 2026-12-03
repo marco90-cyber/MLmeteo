@@ -58,11 +58,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -109,8 +111,7 @@ fun HomeScreen(onAskGps: () -> Unit) {
         }
         val pager = rememberPagerState(initialPage = Nav.page.coerceIn(0, places.size - 1)) { places.size }
         LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { Nav.page = it } }
-        val place = places[pager.currentPage.coerceIn(0, places.size - 1)]
-        TopBar(place, AppState.forecasts[place.id])
+        TopBar()
         if (places.size > 1) Dots(places.size, pager.currentPage)
         BackHandler(enabled = HomeEdit.editing) { HomeEdit.editing = false }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = !HomeEdit.editing) { i ->
@@ -150,31 +151,13 @@ private fun EmptyHome(onAskGps: () -> Unit) {
 }
 
 @Composable
-private fun TopBar(place: Place, f: Forecast?) {
+private fun TopBar() {
     val c = LocalAppColors.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundButton(Icons.AutoMirrored.Filled.List, "Località") { Nav.go(Screen.PLACES) }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (place.gps) {
-                    Icon(Icons.Filled.Navigation, contentDescription = "Posizione attuale", tint = c.accent,
-                        modifier = Modifier.size(16.dp).rotate(45f))
-                    Gap(4)
-                }
-                Text(place.name, color = c.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Row(
-                Modifier.padding(top = 4.dp).clip(RoundedCornerShape(16.dp)).background(c.card)
-                    .clickable { Nav.go(Screen.SOURCES) }.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Fonte: " + Sources.byId(AppState.settings.sourceId).short, color = c.accent, fontSize = 13.sp)
-                Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = c.accent, modifier = Modifier.size(18.dp))
-            }
-        }
+        Text("MLMeteo", color = c.ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
         RoundButton(Icons.Filled.Settings, "Impostazioni") { Nav.go(Screen.SETTINGS) }
     }
 }
@@ -260,16 +243,19 @@ private fun PlacePage(place: Place) {
                 .filter { it != HomeItem.POLLEN || HomeEdit.editing || AppState.pollen[place.id] != null }
                 .filter { it != HomeItem.SEA || HomeEdit.editing || AppState.marine[place.id] != null }
                 .filter { it != HomeItem.CONFIDENCE || HomeEdit.editing || f.confidence >= 0 }
+                .filter { it != HomeItem.TREND || HomeEdit.editing || trendOf(f.days, f.localNow.toLocalDate()) != null }
                 .filter { it != HomeItem.ALERTS || HomeEdit.editing || !AppState.alerts[place.id].isNullOrEmpty() || AlertsRepo.status[place.id]?.failed?.isNotEmpty() == true }
             val block: @Composable (HomeItem) -> Unit = { item ->
                 when (item) {
                     HomeItem.ALERTS -> AlertsBanner(place)
-                    HomeItem.MAIN -> MainCard(f, fmt, err)
+                    HomeItem.MAIN -> MainCard(place, f, fmt, err)
+                    HomeItem.DAYPARTS -> DayPartsCard(f, fmt)
+                    HomeItem.TREND -> TrendCard(f)
                     HomeItem.SOURCE -> SourceLine(f)
-                    HomeItem.HOURS -> HoursCard(f, fmt)
+                    HomeItem.HOURS -> HoursCard(place, f, fmt)
                     HomeItem.GRAPH -> GraphCard(f, fmt)
                     HomeItem.RAINCHART -> RainChartCard(f, fmt)
-                    HomeItem.DAYS -> DaysCard(f, fmt, s.daysCount)
+                    HomeItem.DAYS -> DaysCard(place, f, fmt, s.daysCount)
                     HomeItem.RADAR -> RadarPreviewCard(place)
                     HomeItem.SUN -> SunCard(f, fmt)
                     else -> SmallCard(item, place, f, fmt)
@@ -320,8 +306,7 @@ private fun HomeSkeleton() {
 // ------------------------------------------------------------------ card principali
 
 @Composable
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-private fun MainCard(f: Forecast, fmt: Fmt, err: String?) {
+private fun MainCard(place: Place, f: Forecast, fmt: Fmt, err: String?) {
     val c = LocalAppColors.current
     val cur = f.current
     val today = f.days.firstOrNull()
@@ -352,44 +337,89 @@ private fun MainCard(f: Forecast, fmt: Fmt, err: String?) {
                 listOf(Color.Transparent, c.card.copy(alpha = 0.35f), c.card.copy(alpha = 0.15f)),
             ),
         ))
-        Column(Modifier.padding(22.dp)) {
-            val updated = java.time.Instant.ofEpochMilli(f.fetchedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
-            Text(
-                "${f.sourceName} · aggiornato alle ${fmt.time(updated)}" + if (err != null) " · offline" else "",
-                color = c.inkDim, fontSize = 13.sp, style = androidx.compose.ui.text.TextStyle(shadow = shadow),
-            )
-            Spacer(Modifier.height(10.dp))
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val textShadow = androidx.compose.ui.text.TextStyle(shadow = shadow)
+            // località, ricerca e condivisione
             Row(verticalAlignment = Alignment.CenterVertically) {
-                WeatherIcon(cur.code, cur.isDay, 110.dp, phase = fx.phase, amp = if (mode == "off") 0f else fx.amp)
-                Gap(20)
-                Column {
-                    Text(if (cur.temp.ok()) "${tAnim.value.roundToInt()}°" else "—", color = c.ink, fontSize = 80.sp, fontWeight = FontWeight.Bold, lineHeight = 84.sp,
-                        style = androidx.compose.ui.text.TextStyle(shadow = shadow))
-                    Text(conditionText(cur.code, cur.isDay), color = c.ink, fontSize = 22.sp, fontWeight = FontWeight.Medium,
-                        style = androidx.compose.ui.text.TextStyle(shadow = shadow))
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Nav.go(Screen.PLACES) }) {
+                    Icon(
+                        if (place.gps) Icons.Filled.Navigation else Icons.Filled.Place,
+                        contentDescription = if (place.gps) "Posizione attuale" else "Località",
+                        tint = c.ink, modifier = Modifier.padding(top = 5.dp).size(22.dp),
+                    )
+                    Gap(6)
+                    Column {
+                        Text(place.name, color = c.ink, fontSize = 25.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = textShadow)
+                        if (place.region.isNotBlank()) Text(place.region, color = c.inkDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
+                Gap(8)
+                RoundButton(Icons.Filled.Search, "Cerca località") { Nav.go(Screen.PLACES) }
+                Gap(8)
+                RoundButton(Icons.Filled.Share, "Condividi") { shareWeather(place, f, fmt) }
             }
-            Spacer(Modifier.height(14.dp))
-            // riepilogo di oggi tutto insieme, in pillole
-            val chips = buildList {
-                add("Max ${fmt.temp(today?.tMax ?: Double.NaN)}")
-                add("Min ${fmt.temp(today?.tMin ?: Double.NaN)}")
-                add("Percepita ${fmt.temp(cur.feels)}")
+            val date = f.localNow.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALY))
+            Text(
+                "Oggi  $date", color = c.bg, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(c.ink).padding(horizontal = 16.dp, vertical = 7.dp),
+            )
+            Text("ADESSO · " + conditionText(cur.code, cur.isDay).uppercase(Locale.ITALY), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = textShadow)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (cur.temp.ok()) "${tAnim.value.roundToInt()}°" else "—", color = c.ink, fontSize = 96.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 100.sp, style = textShadow)
+                Gap(12)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("MAX ${fmt.temp(today?.tMax ?: Double.NaN)}", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("MIN ${fmt.temp(today?.tMin ?: Double.NaN)}", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                WeatherIcon(cur.code, cur.isDay, 96.dp, phase = fx.phase, amp = if (mode == "off") 0f else fx.amp)
+            }
+            val minutes = ((System.currentTimeMillis() - f.fetchedAt) / 60_000).coerceAtLeast(0)
+            val ago = when {
+                minutes < 1 -> "aggiornato ora"
+                minutes < 60 -> "aggiornato $minutes min fa"
+                else -> "aggiornato alle " + fmt.time(java.time.Instant.ofEpochMilli(f.fetchedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+            }
+            Text("percepita ${fmt.temp(cur.feels)} · $ago" + if (err != null) " · offline" else "", color = c.inkDim, fontSize = 14.sp, style = textShadow)
+            val extra = buildList {
                 val rain = today?.precipSum ?: Double.NaN
-                if (rain.ok() && rain >= 0.1) add("Pioggia ${fmt.rain(rain)}")
+                if (rain.ok() && rain >= 0.1) add("Pioggia oggi ${fmt.rain(rain)}")
                 if (cur.windGusts.ok() && cur.windGusts >= 30) add("Raffiche ${fmt.wind(cur.windGusts)}")
             }
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                chips.forEach { txt ->
-                    Text(
-                        txt, color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(c.card.copy(alpha = 0.55f))
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    )
+            if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, style = textShadow)
+            // la fascia che viene dopo quella in corso
+            dayParts(f.hours, 2).getOrNull(1)?.let { next ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WeatherIcon(next.code, next.kind != PartKind.NIGHT && next.kind != PartKind.EVENING, 36.dp)
+                    Gap(14)
+                    Column(Modifier.weight(1f)) {
+                        Text(next.kind.title.uppercase(Locale.ITALY), color = c.inkDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(conditionText(next.code, false), color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    val arrow = if (!next.temp.ok() || !cur.temp.ok()) "" else if (next.temp < cur.temp - 0.5) " ↓" else if (next.temp > cur.temp + 0.5) " ↑" else ""
+                    Text(fmt.temp(next.temp) + arrow, color = c.ink, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
                 }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (f.confidence >= 0) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val dot = when (f.confidence) { 2 -> Color(0xFF2E9E4F); 1 -> Color(0xFFE0A100); else -> Color(0xFFD9453B) }
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+                        Gap(8)
+                        Text("Affidabilità ${confidenceText(f.confidence).lowercase(Locale.ITALY)}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "Ora per ora", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(c.card2.copy(alpha = 0.7f))
+                        .clickable { openHourly(place) }.padding(horizontal = 18.dp, vertical = 11.dp),
+                )
             }
         }
     }
@@ -435,8 +465,8 @@ private fun ForecastPill(label: String, code: Int, isDay: Boolean, temp: String,
     val c = LocalAppColors.current
     val on = AppState.settings.animations != "off"
     Column(
-        Modifier.width(62.dp).clip(RoundedCornerShape(31.dp))
-            .background(if (first) c.accentContainer else c.card2).padding(vertical = 12.dp),
+        Modifier.width(58.dp).clip(RoundedCornerShape(18.dp))
+            .background(if (first) c.accentContainer else Color.Transparent).padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -452,7 +482,7 @@ private fun ForecastPill(label: String, code: Int, isDay: Boolean, temp: String,
 }
 
 @Composable
-private fun HoursCard(f: Forecast, fmt: Fmt) {
+private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
     val c = LocalAppColors.current
     val t = iconClock()
     var tab by remember { mutableStateOf("temp") }
@@ -461,14 +491,23 @@ private fun HoursCard(f: Forecast, fmt: Fmt) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             CardTitle("Prossime ore")
             Spacer(Modifier.weight(1f))
-            // riepilogo che cambia con la scheda
-            val head = when (tab) {
-                "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" } ?: ""
-                "rain" -> "Totale ${fmt.rain(hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 })}"
-                else -> f.days.firstOrNull()?.let { "Max oggi ${fmt.temp(it.tMax)}" } ?: ""
-            }
-            Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(
+                "● Radar", color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2).clickable { Nav.go(Screen.RADAR) }.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+            Gap(6)
+            Text(
+                "Tutte le ore ›", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { openHourly(place) }.padding(horizontal = 6.dp, vertical = 8.dp),
+            )
         }
+        // riepilogo che cambia con la scheda
+        val head = when (tab) {
+            "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" } ?: ""
+            "rain" -> "Totale ${fmt.rain(hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 })}"
+            else -> ""
+        }
+        if (head.isNotEmpty()) Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 18.dp, bottom = 8.dp))
         // schede Temperatura / Vento / Pioggia
         Row(Modifier.padding(start = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("temp" to "Temperatura", "wind" to "Vento", "rain" to "Pioggia").forEach { (k, label) ->
@@ -490,7 +529,10 @@ private fun HoursCard(f: Forecast, fmt: Fmt) {
                 when (tab) {
                     "wind" -> WindPill(label, h, first, t + i, fmt)
                     "rain" -> RainPill(label, h, first, fmt)
-                    else -> ForecastPill(label, h.code, h.isDay, fmt.temp(if (first) f.current.temp else h.temp), h.precipProb, h.precip, first, t, fmt)
+                    else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ForecastPill(label, h.code, h.isDay, fmt.temp(if (first) f.current.temp else h.temp), h.precipProb, h.precip, first, t, fmt)
+                        sunEventsIn(f.days, h.time).forEach { SunPill(it, fmt) }
+                    }
                 }
             }
         }
@@ -616,34 +658,6 @@ private fun GraphCard(f: Forecast, fmt: Fmt) {
         Row(Modifier.fillMaxWidth().padding(start = 30.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf(0, 6, 12, 18, 24).forEach { idx ->
                 Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-private fun dayName(d: LocalDate, today: LocalDate): String = when (d) {
-    today -> "Oggi"
-    today.plusDays(1) -> "Domani"
-    else -> d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() } + " ${d.dayOfMonth}"
-}
-
-@Composable
-private fun DaysCard(f: Forecast, fmt: Fmt, count: Int) {
-    val c = LocalAppColors.current
-    val days = f.days.take(count)
-    if (days.isEmpty()) return
-    val today = f.localNow.toLocalDate()
-    val t = iconClock()
-    Column(Modifier.fillMaxWidth().uiCard().padding(vertical = 16.dp)) {
-        Box(Modifier.padding(start = 18.dp, bottom = 10.dp)) { CardTitle("Prossimi ${days.size} giorni") }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-        ) {
-            itemsIndexed(days) { i, d ->
-                val label = if (d.date == today) "Oggi"
-                    else d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() }.trimEnd('.')
-                ForecastPill(label, d.code, true, fmt.temp(d.tMax), d.precipProb, d.precipSum, i == 0 && d.date == today, t, fmt)
             }
         }
     }

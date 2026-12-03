@@ -130,3 +130,34 @@ fun weatherTintFor(code: Int?, isDay: Boolean): Color? = when (code?.let { skyOf
     Sky.SNOW -> Color(0xFFE1F5FE)
     else -> Color(0xFF90A4AE)
 }
+
+/** Palette completa che segue il meteo: sostituisce i colori del tema quando "Colori dal meteo" è acceso. */
+fun weatherColors(code: Int, isDay: Boolean, dark: Boolean, amoled: Boolean): AppColors {
+    val sky = skyOf(code)
+    // colore di base di ogni tempo
+    val base = when (sky) {
+        Sky.CLEAR, Sky.PARTLY -> if (isDay) Color(0xFFFFB32E) else Color(0xFF5562C4)
+        Sky.CLOUDY, Sky.FOG -> Color(0xFF6F7FA8)
+        Sky.DRIZZLE, Sky.RAIN -> Color(0xFF2F78C8)
+        Sky.SNOW -> Color(0xFF58AFC9)
+        Sky.STORM -> Color(0xFF7458B8)
+    }
+    return if (dark) {
+        val bg = if (amoled) Color.Black else lerp(Color(0xFF0E101C), base, 0.07f)
+        val card = lerp(if (amoled) Color(0xFF0F1018) else Color(0xFF1B1F33), base, 0.18f)
+        val accent = lerp(base, Color.White, 0.50f)
+        AppColors(
+            dark = true, bg = bg, card = card, card2 = lerp(card, Color.White, 0.09f),
+            ink = Color(0xFFF1F2FF), inkDim = Color(0xFFC6CAE4), outline = lerp(card, Color.White, 0.18f),
+            accent = accent, accentContainer = lerp(card, base, 0.55f), onAccentContainer = Color.White,
+        )
+    } else {
+        val card = lerp(Color.White, base, 0.25f)
+        AppColors(
+            dark = false, bg = lerp(Color.White, base, 0.08f), card = card, card2 = lerp(Color.White, base, 0.10f),
+            ink = Color(0xFF17172A), inkDim = Color(0xFF3E4056), outline = lerp(Color.White, base, 0.45f),
+            accent = lerp(base, Color.Black, 0.52f), accentContainer = lerp(Color.White, base, 0.48f),
+            onAccentContainer = Color(0xFF17172A),
+        )
+    }
+}

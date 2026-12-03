@@ -4,11 +4,13 @@ package com.marco.mlmeteo
 enum class HomeItem(val id: String, val title: String, val locked: Boolean = false, val small: Boolean = false) {
     ALERTS("alerts", "Allerte meteo"),
     MAIN("main", "Card principale", locked = true),
+    DAYPARTS("dayparts", "Fasce della giornata"),
     SOURCE("source", "Fonte dei dati", locked = true),
     HOURS("hours", "Prossime ore"),
     GRAPH("graph", "Grafico temperatura"),
     RAINCHART("rainchart", "Grafico pioggia"),
     DAYS("days", "Prossimi giorni"),
+    TREND("trend", "Tendenza dei prossimi giorni"),
     RADAR("radar", "Radar in miniatura"),
     HUMIDITY("humidity", "Umidità", small = true),
     WIND("wind", "Vento", small = true),
@@ -28,6 +30,12 @@ enum class HomeItem(val id: String, val title: String, val locked: Boolean = fal
     }
 }
 
+/** Ordine iniziale della Home. */
+val DefaultHomeOrder: List<String> by lazy {
+    val top = listOf(HomeItem.ALERTS, HomeItem.MAIN, HomeItem.DAYPARTS, HomeItem.HOURS, HomeItem.DAYS, HomeItem.TREND, HomeItem.SOURCE)
+    (top + HomeItem.entries.filter { it !in top }).map { it.id }
+}
+
 data class Settings(
     val sourceId: String = "ecmwf",
     val radarId: String = "dpc",
@@ -44,8 +52,12 @@ data class Settings(
     val manualColor: Long = 0xFFA9A6FF,
     val mode: String = "auto",
     val weatherTint: Boolean = false,
+    /** Tutta la grafica cambia colore in base al meteo (e alla notte). */
+    val weatherColors: Boolean = true,
+    /** Consiglio su cosa indossare nelle fasce della giornata. */
+    val clothingTips: Boolean = true,
     val iconSet: Int = 1,
-    val homeOrder: List<String> = HomeItem.entries.map { it.id },
+    val homeOrder: List<String> = DefaultHomeOrder,
     val hidden: Set<String> = emptySet(),
     val daysCount: Int = 10,
     val tempUnit: String = "C",

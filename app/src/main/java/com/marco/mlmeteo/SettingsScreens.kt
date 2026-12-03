@@ -219,7 +219,15 @@ fun AppearanceScreen() {
                 preview = { com.marco.mltheme.SwitchStylePreview(it) },
             ) { ml.switchStyle = it }
             Divider()
-            SwitchRow("Sfumatura in base al meteo", "Più calda col sole, più fredda con la pioggia", checked = s.weatherTint) { v ->
+            SwitchRow("Colori dal meteo", "Tutta la grafica cambia con il tempo e con la notte", checked = s.weatherColors) { v ->
+                AppState.update { it.copy(weatherColors = v) }
+            }
+            Divider()
+            SwitchRow("Consigli abbigliamento", "Cosa mettersi, nelle fasce della giornata", checked = s.clothingTips) { v ->
+                AppState.update { it.copy(clothingTips = v) }
+            }
+            Divider()
+            SwitchRow("Sfumatura in base al meteo", "Solo con \"Colori dal meteo\" spento", checked = s.weatherTint, enabled = !s.weatherColors) { v ->
                 AppState.update { it.copy(weatherTint = v) }
             }
         }
@@ -360,7 +368,7 @@ fun HomeItemsScreen() {
             }
         }
         TextButton(onClick = {
-            AppState.update { it.copy(homeOrder = HomeItem.entries.map { h -> h.id }, hidden = emptySet(), daysCount = 10) }
+            AppState.update { it.copy(homeOrder = DefaultHomeOrder, hidden = emptySet(), daysCount = 10) }
         }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Ripristina predefiniti") }
     }
 }
@@ -369,7 +377,7 @@ fun HomeItemsScreen() {
 private fun MiniBlock(item: HomeItem, modifier: Modifier) {
     val c = LocalAppColors.current
     val h = when (item) {
-        HomeItem.MAIN -> 46; HomeItem.SOURCE -> 12; HomeItem.DAYS -> 52; HomeItem.HOURS -> 30
+        HomeItem.MAIN -> 46; HomeItem.DAYPARTS -> 40; HomeItem.SOURCE -> 12; HomeItem.DAYS -> 52; HomeItem.HOURS -> 30
         HomeItem.RADAR -> 36; else -> 24
     }
     Box(
