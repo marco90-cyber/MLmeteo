@@ -418,18 +418,40 @@ fun sunEventsIn(days: List<Day>, from: LocalDateTime): List<Pair<Boolean, LocalD
         .filter { !it.second.isBefore(start) && it.second.isBefore(end) }
 }
 
+/**
+ * Capsula di "Prossime ore", uguale in tutte le schede: ora, grafica, valore grande e due righe di dettaglio.
+ * Il valore ha sempre l'altezza di un numero da 18 sp, così tutte le capsule sono alte uguali.
+ */
 @Composable
-fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
+fun HourPill(
+    label: String, value: String, line1: String, line2: String, first: Boolean,
+    detailColor: Color, valueSize: Int = 18, graphic: @Composable () -> Unit,
+) {
     val c = LocalAppColors.current
+    val ink = if (first) c.onAccentContainer else c.ink
     Column(
-        Modifier.width(64.dp).padding(vertical = 12.dp),
+        Modifier.width(64.dp).clip(RoundedCornerShape(32.dp))
+            .background(if (first) c.accentContainer else c.card2).padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Text(fmt.time(event.second), color = c.inkDim, fontSize = 12.sp, maxLines = 1)
-        Icon(Icons.Filled.WbTwilight, contentDescription = null, tint = Color(0xFFF08A24), modifier = Modifier.size(32.dp))
-        Text(if (event.first) "Alba" else "Tramonto", color = c.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = if (first) ink else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { graphic() }
+        Box(contentAlignment = Alignment.Center) {
+            Text(" ", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(value, color = ink, fontSize = valueSize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Text(line1, color = detailColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(line2, color = detailColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
+}
+
+@Composable
+fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
+    HourPill(
+        fmt.time(event.second), if (event.first) "Alba" else "Tramonto", " ", " ", false,
+        detailColor = LocalAppColors.current.inkDim, valueSize = 11,
+    ) { Icon(Icons.Filled.WbTwilight, contentDescription = null, tint = Color(0xFFF08A24), modifier = Modifier.size(32.dp)) }
 }
 
 // ------------------------------------------------------------------ prossimi giorni

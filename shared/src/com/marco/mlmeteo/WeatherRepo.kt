@@ -75,7 +75,7 @@ object WeatherRepo {
 
     private const val CURRENT = "temperature_2m,apparent_temperature,relative_humidity_2m,dew_point_2m,weather_code,is_day," +
         "wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,visibility,uv_index,precipitation"
-    private const val HOURLY = "temperature_2m,weather_code,is_day,precipitation_probability,precipitation,visibility,uv_index," +
+    private const val HOURLY = "temperature_2m,apparent_temperature,weather_code,is_day,precipitation_probability,precipitation,visibility,uv_index," +
         "wind_speed_10m,wind_direction_10m,wind_gusts_10m"
     private const val DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max," +
         "precipitation_sum,sunrise,sunset,uv_index_max"
@@ -142,6 +142,7 @@ object WeatherRepo {
                 wind = h.optJSONArray("wind_speed_10m")?.d(i) ?: Double.NaN,
                 windDir = h.optJSONArray("wind_direction_10m")?.d(i) ?: Double.NaN,
                 gust = h.optJSONArray("wind_gusts_10m")?.d(i) ?: Double.NaN,
+                feels = h.optJSONArray("apparent_temperature")?.d(i) ?: Double.NaN,
             )
             if (isPast) past += hour else hours += hour
             if (hours.size >= 48) break
@@ -203,6 +204,7 @@ object WeatherRepo {
         val b = base.forecast
         val hourStart = b.localNow.truncatedTo(ChronoUnit.HOURS)
         val hours = ArrayList<Hour>()
+        val baseHours = b.hours.associateBy { it.time }
         val byDay = LinkedHashMap<LocalDate, MutableList<Pair<Double, Int>>>()
         val rainByDay = HashMap<LocalDate, Double>()
         var first: JSONObject? = null
@@ -224,7 +226,9 @@ object WeatherRepo {
                         sr == null || ss == null || (!t.isBefore(sr) && t.isBefore(ss))
                     } ?: true
                     hours += Hour(t, temp, code, isDay, Double.NaN, rain,
-                        wind = det.d("wind_speed") * 3.6, windDir = det.d("wind_from_direction"), gust = det.d("wind_speed_of_gust") * 3.6)
+                        wind = det.d("wind_speed") * 3.6, windDir = det.d("wind_from_direction"), gust = det.d("wind_speed_of_gust") * 3.6,
+                        // YR.no non dà la percepita: scarto di Open-Meteo applicato alla temperatura di YR.no
+                        feels = baseHours[t]?.let { temp + (it.feels - it.temp) } ?: Double.NaN)
                 }
             }
             byDay.getOrPut(t.toLocalDate()) { mutableListOf() } += temp to code
@@ -336,6 +340,7 @@ object WeatherRepo {
                 precip = wavg(same.map { it.first.precip to it.second }),
                 wind = wavg(same.map { it.first.wind to it.second }),
                 gust = wavg(same.map { it.first.gust to it.second }),
+                feels = wavg(same.map { it.first.feels to it.second }),
             )
         }
         val days = base.days.map { d ->

@@ -458,29 +458,36 @@ private fun iconClock(): Float {
     return t
 }
 
-/** Azzurro dei millimetri di pioggia. */
+/** Azzurro dei millimetri di pioggia (più scuro sul tema chiaro). */
 private val RainBlue = Color(0xFF6CB8FF)
+private val RainBlueDark = Color(0xFF1668B8)
 
-/** Pillola verticale usata da "Prossime ore" e "Prossimi giorni". */
+/** Pillola di Temperatura: icona del meteo, gradi e percepita. */
 @Composable
-private fun ForecastPill(label: String, code: Int, isDay: Boolean, temp: String, prob: Double, mm: Double, first: Boolean, t: Float, fmt: Fmt) {
+private fun TempPill(label: String, h: Hour, temp: Double, feels: Double, first: Boolean, t: Float, fmt: Fmt) {
     val c = LocalAppColors.current
+    val dim = if (first) c.onAccentContainer else c.inkDim
+    HourPill(
+        label, fmt.temp(temp), if (feels.ok()) "percepita" else " ", if (feels.ok()) fmt.temp(feels) else " ", first,
+        detailColor = dim,
+    ) { HourIcon(h, t) }
+}
+
+/** Pillola della pioggia: icona del meteo, probabilità e millimetri. */
+@Composable
+private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
+    val c = LocalAppColors.current
+    HourPill(
+        label, if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—",
+        fmt.rain(if (h.precip.ok()) h.precip else 0.0), " ", first,
+        detailColor = if (c.dark) RainBlue else RainBlueDark,
+    ) { HourIcon(h, t) }
+}
+
+@Composable
+private fun HourIcon(h: Hour, t: Float) {
     val on = AppState.settings.animations != "off"
-    Column(
-        Modifier.width(58.dp).clip(RoundedCornerShape(18.dp))
-            .background(if (first) c.accentContainer else Color.Transparent).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(label, color = if (first) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        WeatherIcon(code, isDay, 32.dp, phase = if (on) t / fxPeriod(skyOf(code)) else 0f, amp = if (on) 1f else 0f)
-        Text(temp, color = if (first) c.onAccentContainer else c.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(if (prob.ok() && prob >= 1) "${prob.roundToInt()}%" else " ", color = if (first) c.onAccentContainer else c.accent,
-            fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        // i mm si vedono sempre quando c'è una probabilità di pioggia (anche 0 mm)
-        val showMm = (mm.ok() && mm >= 0.05) || (prob.ok() && prob >= 1)
-        Text(if (showMm) fmt.rain(if (mm.ok()) mm else 0.0) else " ", color = RainBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
+    WeatherIcon(h.code, h.isDay, 32.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f)
 }
 
 @Composable
@@ -503,13 +510,6 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
                 modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { openHourly(place) }.padding(horizontal = 6.dp, vertical = 8.dp),
             )
         }
-        // riepilogo che cambia con la scheda
-        val head = when (tab) {
-            "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" } ?: ""
-            "rain" -> "Totale ${fmt.rain(hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 })}"
-            else -> ""
-        }
-        if (head.isNotEmpty()) Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 18.dp, bottom = 8.dp))
         // schede Temperatura / Vento / Pioggia
         Row(Modifier.padding(start = 16.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("temp" to "Temperatura", "wind" to "Vento", "rain" to "Pioggia").forEach { (k, label) ->
@@ -521,6 +521,13 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
                 )
             }
         }
+        // riepilogo che cambia con la scheda (la riga c'è sempre, così il pannello non cambia altezza)
+        val head = when (tab) {
+            "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" }
+            "rain" -> "Totale ${fmt.rain(hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 })}"
+            else -> hrs.map { it.temp }.filter { it.ok() }.takeIf { it.isNotEmpty() }?.let { "Min ${fmt.temp(it.min())} · Max ${fmt.temp(it.max())}" }
+        } ?: " "
+        Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
@@ -528,65 +535,37 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
             itemsIndexed(hrs) { i, h ->
                 val first = i == 0
                 val label = if (first) "Ora" else fmt.hourLabel(h.time)
-                when (tab) {
-                    "wind" -> WindPill(label, h, first, t + i, fmt)
-                    "rain" -> RainPill(label, h, first, fmt)
-                    else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ForecastPill(label, h.code, h.isDay, fmt.temp(if (first) f.current.temp else h.temp), h.precipProb, h.precip, first, t, fmt)
-                        sunEventsIn(f.days, h.time).forEach { SunPill(it, fmt) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (tab) {
+                        "wind" -> WindPill(label, h, first, t + i, fmt)
+                        "rain" -> RainPill(label, h, first, t, fmt)
+                        else -> TempPill(label, h, if (first) f.current.temp else h.temp, if (first) f.current.feels else h.feels, first, t, fmt)
                     }
+                    // alba e tramonto in tutte le schede: le ore restano allineate
+                    sunEventsIn(f.days, h.time).forEach { SunPill(it, fmt) }
                 }
             }
         }
     }
 }
 
-/** Pillola del vento: freccia della direzione (verso dove soffia), velocità e raffiche. */
+/** Pillola del vento: freccia della direzione (verso dove soffia), velocità, direzione e raffiche. */
 @Composable
 private fun WindPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
     val c = LocalAppColors.current
-    val ink = if (first) c.onAccentContainer else c.ink
-    Column(
-        Modifier.width(62.dp).clip(RoundedCornerShape(31.dp))
-            .background(if (first) c.accentContainer else c.card2).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+    HourPill(
+        label, if (h.wind.ok()) fmt.windParts(h.wind).first else "—",
+        if (h.windDir.ok()) "da ${windDirText(h.windDir)}" else " ",
+        if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", first,
+        detailColor = if (first) c.onAccentContainer else c.inkDim,
     ) {
-        Text(label, color = if (first) ink else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-            if (h.windDir.ok()) Canvas(Modifier.size(24.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
-                val p = Path().apply {
-                    moveTo(size.width / 2, 0f); lineTo(size.width * 0.9f, size.height); lineTo(size.width / 2, size.height * 0.72f)
-                    lineTo(size.width * 0.1f, size.height); close()
-                }
-                drawPath(p, Color(0xFFEF9F27))
+        if (h.windDir.ok()) Canvas(Modifier.size(24.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
+            val p = Path().apply {
+                moveTo(size.width / 2, 0f); lineTo(size.width * 0.9f, size.height); lineTo(size.width / 2, size.height * 0.72f)
+                lineTo(size.width * 0.1f, size.height); close()
             }
+            drawPath(p, Color(0xFFEF9F27))
         }
-        Text(if (h.wind.ok()) fmt.windParts(h.wind).first else "—", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(if (h.windDir.ok()) "da ${windDirText(h.windDir)}" else " ", color = if (first) ink else c.inkDim, fontSize = 11.sp, maxLines = 1)
-        Text(if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", color = if (first) ink else c.inkDim, fontSize = 11.sp, maxLines = 1)
-    }
-}
-
-/** Pillola della pioggia: probabilità, colonnina che si riempie e millimetri. */
-@Composable
-private fun RainPill(label: String, h: Hour, first: Boolean, fmt: Fmt) {
-    val c = LocalAppColors.current
-    val ink = if (first) c.onAccentContainer else c.ink
-    val mm = if (h.precip.ok()) h.precip else 0.0
-    val fill by androidx.compose.animation.core.animateFloatAsState((mm / 5.0).toFloat().coerceIn(0f, 1f), androidx.compose.animation.core.tween(700), label = "mm")
-    Column(
-        Modifier.width(62.dp).clip(RoundedCornerShape(31.dp))
-            .background(if (first) c.accentContainer else c.card2).padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text(label, color = if (first) ink else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Text(if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—", color = if (first) ink else c.accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Box(Modifier.width(12.dp).height(38.dp).clip(RoundedCornerShape(6.dp)).background(c.outline), contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.fillMaxWidth().height((38 * fill).dp).background(Color(0xFF1E88E5)))
-        }
-        Text(fmt.rain(mm), color = RainBlue, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

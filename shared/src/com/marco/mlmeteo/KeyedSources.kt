@@ -134,7 +134,9 @@ object KeyedSources {
                 val f = Duration.between(prev.t, h.time).toMinutes() / span
                 prev.temp + (next.temp - prev.temp) * f
             } else ref.temp
-            covered += Hour(h.time, temp, ref.code, ref.isDay ?: h.isDay, ref.pop, ref.precip, ref.wind, ref.dir, ref.gust)
+            covered += Hour(h.time, temp, ref.code, ref.isDay ?: h.isDay, ref.pop, ref.precip, ref.wind, ref.dir, ref.gust,
+                // percepita: scarto di Open-Meteo applicato alla temperatura della fonte
+                feels = temp + (h.feels - h.temp))
         }
         // se la fonte non dà dati orari (es. piano gratuito) uso quelli di Open-Meteo
         val hours = if (covered.size >= 6) covered else b.hours

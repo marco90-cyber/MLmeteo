@@ -222,7 +222,7 @@ object ForecastStore {
             list.forEach { h ->
                 a.put(JSONObject().put("t", h.time.toString()).put("temp", d(h.temp)).put("code", h.code).put("day", h.isDay)
                     .put("pp", d(h.precipProb)).put("pr", d(h.precip))
-                    .put("ws", d(h.wind)).put("wd", d(h.windDir)).put("wg", d(h.gust)))
+                    .put("ws", d(h.wind)).put("wd", d(h.windDir)).put("wg", d(h.gust)).put("fl", d(h.feels)))
             }
         }
         val days = JSONArray()
@@ -242,7 +242,8 @@ object ForecastStore {
         fun readHours(ha: JSONArray) = (0 until ha.length()).map { i ->
             val h = ha.getJSONObject(i)
             Hour(java.time.LocalDateTime.parse(h.getString("t")), h.dd("temp"), h.optInt("code", 3), h.optBoolean("day", true), h.dd("pp"), h.dd("pr"),
-                if (h.has("ws")) h.dd("ws") else Double.NaN, if (h.has("wd")) h.dd("wd") else Double.NaN, if (h.has("wg")) h.dd("wg") else Double.NaN)
+                if (h.has("ws")) h.dd("ws") else Double.NaN, if (h.has("wd")) h.dd("wd") else Double.NaN, if (h.has("wg")) h.dd("wg") else Double.NaN,
+                if (h.has("fl")) h.dd("fl") else Double.NaN)
         }
         val hours = readHours(o.getJSONArray("hours"))
         val past = o.optJSONArray("past")?.let { readHours(it) } ?: emptyList()

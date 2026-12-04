@@ -36,6 +36,8 @@ data class Hour(
     val wind: Double = Double.NaN,
     val windDir: Double = Double.NaN,
     val gust: Double = Double.NaN,
+    /** Temperatura percepita. */
+    val feels: Double = Double.NaN,
 )
 
 data class Day(
