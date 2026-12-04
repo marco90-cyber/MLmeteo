@@ -62,6 +62,8 @@ data class Forecast(
     val confidence: Int = -1,
     /** Solo Multimodello: scarto medio della temperatura tra i modelli nelle prossime 48 ore, in °C. */
     val spread: Double = Double.NaN,
+    /** Ore di oggi già passate (per la barra "Oggi, ora per ora"). */
+    val todayPast: List<Hour> = emptyList(),
 )
 
 data class AirQuality(val aqi: Double, val pm25: Double, val pm10: Double)

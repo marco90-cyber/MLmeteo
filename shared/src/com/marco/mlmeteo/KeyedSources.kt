@@ -152,7 +152,7 @@ object KeyedSources {
         }.ifEmpty { b.days }
 
         val fixed = fillCurrent(cur, b.current)
-        return Forecast(fixed, hours, days, label, System.currentTimeMillis(), b.localNow)
+        return Forecast(fixed, hours, days, label, System.currentTimeMillis(), b.localNow, todayPast = b.todayPast)
     }
 
     // ------------------------------------------------------------------ OpenWeatherMap (API gratuita 2.5)

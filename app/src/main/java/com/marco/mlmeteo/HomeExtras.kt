@@ -38,22 +38,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.TextStyle as UiTextStyle
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.abs
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.TextStyle
@@ -142,25 +146,77 @@ private fun RainBox(p: DayPart, fmt: Fmt, ink: Color, bg: Color) {
     }
 }
 
-// ------------------------------------------------------------------ barra del sole di oggi
-
-private const val AXIS_FROM = 5f
-private const val AXIS_TO = 22f
+// ------------------------------------------------------------------ barra del sole e del meteo di oggi
 
 private fun localTime(f: Forecast): LocalDateTime = f.localNow.plusSeconds((System.currentTimeMillis() - f.fetchedAt) / 1000)
 
-/** Il giorno mostrato dalla barra: oggi, o domani dalle 22 in poi. Null se la fonte non dà alba e tramonto. */
-fun timelineDay(f: Forecast, now: LocalDateTime = localTime(f)): Day? {
-    val date = if (now.hour >= AXIS_TO.toInt()) now.toLocalDate().plusDays(1) else now.toLocalDate()
-    return f.days.firstOrNull { it.date == date }?.takeIf { it.sunrise != null && it.sunset != null }
-}
+/** Il giorno di oggi per la barra. Null se la fonte non dà alba e tramonto. */
+fun timelineDay(f: Forecast, now: LocalDateTime = localTime(f)): Day? =
+    f.days.firstOrNull { it.date == now.toLocalDate() }?.takeIf { it.sunrise != null && it.sunset != null }
 
 private fun hourOf(t: LocalDateTime) = t.hour + t.minute / 60f
+
+private enum class BarSky(val label: String, val day: Color, val night: Color) {
+    SUN("Sole", Color(0xFFFFD763), Color(0xFF26306B)),
+    CLOUD("Nuvole", Color(0xFFC3CAD8), Color(0xFF4A5170)),
+    RAIN("Pioggia", Color(0xFF4F7FD0), Color(0xFF2C4F96)),
+    STORM("Temporale", Color(0xFF7A55BE), Color(0xFF53308C)),
+    SNOW("Neve", Color(0xFFDFF4FA), Color(0xFF7FA3B8)),
+    UNKNOWN("Senza dati", Color(0xFFF1E9D2), Color(0xFF1B2145)),
+}
+
+private fun barSky(h: Hour?): BarSky = if (h == null) BarSky.UNKNOWN else when (skyOf(h.code)) {
+    Sky.CLEAR, Sky.PARTLY -> BarSky.SUN
+    Sky.CLOUDY, Sky.FOG -> BarSky.CLOUD
+    Sky.DRIZZLE, Sky.RAIN -> BarSky.RAIN
+    Sky.STORM -> BarSky.STORM
+    Sky.SNOW -> BarSky.SNOW
+}
+
+/** Colori della barra da 0 a 24: giorno o notte più il tempo di ogni ora, con l'arancio ad alba e tramonto. */
+private fun barStops(hourAt: (Int) -> Hour?, rise: Float, set: Float): List<Pair<Float, Color>> {
+    val orange = Color(0xFFFF9D3D)
+    val dawn = rise - 0.45f..rise + 0.9f
+    val dusk = set - 0.9f..set + 0.45f
+    val out = ArrayList<Pair<Float, Color>>()
+    for (i in 0..24) {
+        val t = i.toFloat()
+        if (t in dawn || t in dusk) continue
+        val sky = barSky(hourAt(i))
+        out += t to (if (t > rise && t < set) sky.day else sky.night)
+    }
+    fun edge(at: Float, night: Float, day: Float) {
+        val sky = barSky(hourAt(at.roundToInt()))
+        val warm = if (sky == BarSky.SUN || sky == BarSky.UNKNOWN) orange else lerp(sky.day, orange, 0.45f)
+        out += night to sky.night
+        out += at to warm
+        out += day to sky.day
+    }
+    edge(rise, dawn.start, dawn.endInclusive)
+    edge(set, dusk.endInclusive, dusk.start)
+    return out.sortedBy { it.first }.map { (hour, color) -> (hour / 24f).coerceIn(0f, 1f) to color }
+}
+
+/** Ingrandimento della barra: [start] è l'ora sul bordo sinistro. */
+private class BarZoom {
+    var zoom by mutableStateOf(1f)
+    var start by mutableStateOf(0f)
+    val span get() = 24f / zoom
+
+    /** [at] e [pan] sono frazioni della larghezza della barra. */
+    fun move(at: Float, factor: Float, pan: Float) {
+        val anchor = start + at * span
+        zoom = (zoom * factor).coerceIn(1f, 6f)
+        start = (anchor - (at + pan) * span).coerceIn(0f, 24f - span)
+    }
+
+    fun reset() { zoom = 1f; start = 0f }
+}
 
 @Composable
 fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
     val c = LocalAppColors.current
-    // l'indicatore "Ora" avanza anche a schermata ferma
+    // il segno "Ora" segue l'orologio della località anche a schermata ferma
     val now by produceState(localTime(f), f) {
         while (true) {
             value = localTime(f)
@@ -170,135 +226,174 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
     val day = timelineDay(f, now) ?: return
     val sunrise = day.sunrise ?: return
     val sunset = day.sunset ?: return
-    val today = day.date == now.toLocalDate()
+    val byHour = remember(f, day.date) {
+        (f.todayPast + f.hours).filter { it.time.toLocalDate() == day.date }.associateBy { it.time.hour }
+    }
+    val nextMidnight = remember(f, day.date) { f.hours.firstOrNull { it.time == day.date.plusDays(1).atStartOfDay() } }
+    val hourAt: (Int) -> Hour? = { if (it >= 24) nextMidnight ?: byHour[23] else byHour[it] }
+    // meteo di adesso: quello attuale se è fresco, altrimenti quello dell'ora
+    val fresh = System.currentTimeMillis() - f.fetchedAt < 3_600_000
+    val nowHour = byHour[now.hour]
+    val temp = if (fresh) f.current.temp else nowHour?.temp ?: Double.NaN
+    val code = if (fresh) f.current.code else nowHour?.code
+    val isDay = !now.isBefore(sunrise) && now.isBefore(sunset)
+
+    val view = remember(place.id) { BarZoom() }
     val measurer = rememberTextMeasurer()
-    // trascinando il dito sulla barra si legge il meteo di quell'ora
-    val dayHours = f.hours.filter { it.time.toLocalDate() == day.date && it.time.hour >= AXIS_FROM && it.time.hour <= AXIS_TO }
-    var selected by remember(day.date, f) { mutableStateOf<Hour?>(null) }
-    var dragging by remember { mutableStateOf(false) }
-    LaunchedEffect(selected, dragging) {
-        if (!dragging && selected != null) {
-            delay(5_000)
-            selected = null
+    val zoomTouch = if (HomeEdit.editing) Modifier else Modifier.pointerInput(view) {
+        val slop = viewConfiguration.touchSlop
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            var dx = 0f
+            var dy = 0f
+            var panning = false
+            var pinched = false
+            do {
+                val event = awaitPointerEvent()
+                if (event.changes.count { it.pressed } >= 2) {
+                    // due dita: ingrandisce attorno al punto toccato
+                    pinched = true
+                    val centre = event.calculateCentroid(useCurrent = false)
+                    if (centre != Offset.Unspecified) view.move(centre.x / size.width, event.calculateZoom(), event.calculatePan().x / size.width)
+                    event.changes.forEach { it.consume() }
+                } else if (pinched) {
+                    event.changes.forEach { it.consume() }
+                } else if (view.zoom > 1f) {
+                    // un dito, solo se ingrandita: scorre le ore (in verticale resta lo scorrimento della Home)
+                    val d = event.calculatePan()
+                    dx += d.x
+                    dy += d.y
+                    if (!panning && abs(dx) > slop && abs(dx) > abs(dy)) panning = true
+                    if (panning) {
+                        view.move(0f, 1f, d.x / size.width)
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            } while (event.changes.any { it.pressed })
         }
     }
-    val touch = if (HomeEdit.editing || dayHours.isEmpty()) Modifier else Modifier.pointerInput(day.date, f) {
-        // le ore già passate non ci sono nei dati: il dito si ferma alla prima disponibile
-        fun pick(px: Float) {
-            val hour = AXIS_FROM + px / size.width * (AXIS_TO - AXIS_FROM)
-            selected = dayHours.minByOrNull { abs(it.time.hour - hour) }
-        }
-        detectHorizontalDragGestures(
-            onDragStart = { dragging = true; pick(it.x) },
-            onDragEnd = { dragging = false },
-            onDragCancel = { dragging = false },
-        ) { change, _ -> change.consume(); pick(change.position.x) }
-    }
+
     Column(
-        Modifier.fillMaxWidth().uiCard().clickable { openHourly(place, if (today) null else day.date) }.padding(16.dp),
+        Modifier.fillMaxWidth().uiCard().clickable { openHourly(place) }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(if (today) "Oggi, ora per ora" else "Domani, ora per ora", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-        val sel = selected
-        val info = if (sel == null) "sole dalle ${fmt.time(sunrise)} alle ${fmt.time(sunset)}" else {
-            val rain = fmt.rainShort(sel.precipProb, sel.precip)
-            listOf(fmt.temp(sel.temp), conditionText(sel.code, sel.isDay), if (rain.isEmpty()) "" else "pioggia $rain")
-                .filter { it.isNotEmpty() }.joinToString(" · ")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Oggi, ora per ora", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            if (view.zoom > 1.01f) {
+                Text(
+                    "Tutto il giorno", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { view.reset() }.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         }
+        val nowText = listOfNotNull(
+            code?.let { conditionText(it, isDay).lowercase(Locale.ITALY) },
+            if (temp.ok()) fmt.temp(temp) else null,
+        ).joinToString(", ")
         Text(
-            info, color = if (sel == null) c.inkDim else c.ink, fontSize = 12.sp,
-            fontWeight = if (sel == null) FontWeight.Normal else FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            "Alle ${fmt.time(now)}" + if (nowText.isEmpty()) "" else ": $nowText",
+            color = c.inkDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(104.dp).then(touch)) {
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(108.dp).then(zoomTouch)) {
             val w = size.width
-            fun x(hour: Float) = ((hour - AXIS_FROM) / (AXIS_TO - AXIS_FROM)).coerceIn(0f, 1f) * w
+            val span = view.span
+            val start = view.start
+            fun x(hour: Float) = (hour - start) / span * w
             fun style(color: Color, size: Int, weight: FontWeight = FontWeight.Bold) =
                 UiTextStyle(color = color, fontSize = size.sp, fontWeight = weight)
             fun layout(text: String, st: UiTextStyle) = measurer.measure(AnnotatedString(text), st, maxLines = 1, softWrap = false)
 
-            val barTop = 46.dp.toPx()
-            val barH = 30.dp.toPx()
+            val barTop = 28.dp.toPx()
+            val barH = 34.dp.toPx()
             val barMid = barTop + barH / 2
-
-            // fasce: sfondo alternato e nome
-            drawRoundRect(
-                c.ink.copy(alpha = 0.06f), Offset(x(12f), 0f), Size(x(18f) - x(12f), barTop + barH + 6.dp.toPx()),
-                CornerRadius(10.dp.toPx()),
-            )
-            listOf(Triple("MATTINA", AXIS_FROM, 12f), Triple("POMERIGGIO", 12f, 18f), Triple("SERA", 18f, AXIS_TO)).forEach { (name, a, b) ->
-                val t = layout(name, style(c.inkDim, 10))
-                drawText(t, topLeft = Offset((x(a) + x(b) - t.size.width) / 2, 4.dp.toPx()))
-            }
-
-            // barra: notte blu, giorno giallo, arancio ad alba e tramonto
-            val night = Color(0xFF26306B)
-            val orange = Color(0xFFFF9D3D)
-            val yellow = Color(0xFFFFD763)
             val rise = hourOf(sunrise)
             val set = hourOf(sunset)
-            var last = 0f
-            val stops = listOf(
-                AXIS_FROM to night, rise - 0.45f to night, rise to orange, rise + 0.9f to yellow,
-                set - 0.9f to yellow, set to orange, set + 0.45f to night, AXIS_TO to night,
-            ).map { (hour, color) ->
-                last = maxOf(last, x(hour) / w)
-                last to color
-            }.toTypedArray()
-            drawRoundRect(
-                Brush.horizontalGradient(*stops, startX = 0f, endX = w), Offset(0f, barTop), Size(w, barH),
-                CornerRadius(barH / 2),
-            )
+            val stops = barStops(hourAt, rise, set)
 
-            // luna a sinistra, se prima dell'alba c'è abbastanza notte
-            if (x(rise - 0.45f) > 26.dp.toPx()) {
-                val moon = Path().apply { addOval(Rect(Offset(14.dp.toPx(), barMid), 6.dp.toPx())) }
-                val bite = Path().apply { addOval(Rect(Offset(17.5f.dp.toPx(), barMid - 2.5f.dp.toPx()), 5.5f.dp.toPx())) }
-                drawPath(Path.combine(PathOperation.Difference, moon, bite), Color(0xFFF3ECC8))
+            clipRect(0f, 0f, w, size.height) {
+                val brush = Brush.horizontalGradient(*stops.toTypedArray(), startX = x(0f), endX = x(24f))
+                val barSize = Size(x(24f) - x(0f), barH)
+                drawRoundRect(brush, Offset(x(0f), barTop), barSize, CornerRadius(barH / 2))
+                drawRoundRect(c.outline, Offset(x(0f), barTop), barSize, CornerRadius(barH / 2), style = Stroke(1.dp.toPx()))
+
+                // ingrandendo compaiono le temperature ora per ora
+                if (view.zoom >= 2.5f) {
+                    for (i in 0..23) {
+                        val h = byHour[i] ?: continue
+                        if (!h.temp.ok()) continue
+                        val sky = barSky(h)
+                        val back = if (i > rise && i < set) sky.day else sky.night
+                        val label = layout(fmt.temp(h.temp), style(if (back.luminance() < 0.35f) Color.White else Color(0xFF1B1A2E), 11))
+                        drawText(label, topLeft = Offset(x(i.toFloat()) - label.size.width / 2f, barMid - label.size.height / 2f))
+                    }
+                }
+
+                // alba e tramonto: tacca sulla barra, icona e orario sotto
+                fun sunMark(cx: Float, base: Float, up: Boolean) {
+                    val orange = Color(0xFFF08A24)
+                    drawArc(orange, 180f, 180f, true, Offset(cx - 4.dp.toPx(), base - 4.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
+                    drawLine(orange, Offset(cx - 7.dp.toPx(), base + 1.5f.dp.toPx()), Offset(cx + 7.dp.toPx(), base + 1.5f.dp.toPx()), 1.5f.dp.toPx())
+                    val tip = base - (if (up) 10 else 6).dp.toPx()
+                    val wing = tip + (if (up) 3 else -3).dp.toPx()
+                    drawLine(orange, Offset(cx, base - 10.dp.toPx()), Offset(cx, base - 6.dp.toPx()), 1.5f.dp.toPx())
+                    drawLine(orange, Offset(cx - 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
+                    drawLine(orange, Offset(cx + 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
+                }
+                listOf(Triple(rise, sunrise, true), Triple(set, sunset, false)).forEach { (hour, time, up) ->
+                    val px = x(hour)
+                    if (px < 0f || px > w) return@forEach
+                    drawLine(Color(0xFFF08A24), Offset(px, barTop + barH - 5.dp.toPx()), Offset(px, barTop + barH + 4.dp.toPx()), 2.dp.toPx())
+                    val label = layout(fmt.time(time), style(c.ink, 11))
+                    val total = 18.dp.toPx() + label.size.width
+                    val left = (px - total / 2).coerceIn(0f, w - total)
+                    val mid = barTop + barH + 14.dp.toPx()
+                    sunMark(left + 7.dp.toPx(), mid + 3.dp.toPx(), up)
+                    drawText(label, topLeft = Offset(left + 18.dp.toPx(), mid - label.size.height / 2f))
+                }
+
+                // adesso
+                val nx = x(hourOf(now))
+                if (nx in 0f..w) {
+                    val mark = Color(0xFFF26A1B)
+                    val label = layout(if (temp.ok()) "Ora · ${fmt.temp(temp)}" else "Ora", style(Color.White, 11))
+                    val pillW = label.size.width + 16.dp.toPx()
+                    val pillH = label.size.height + 6.dp.toPx()
+                    val pillX = (nx - pillW / 2).coerceIn(0f, w - pillW)
+                    drawLine(mark, Offset(nx, pillH / 2), Offset(nx, barTop + barH + 3.dp.toPx()), 2.dp.toPx())
+                    drawRoundRect(mark, Offset(pillX, 0f), Size(pillW, pillH), CornerRadius(pillH / 2))
+                    drawText(label, topLeft = Offset(pillX + 8.dp.toPx(), 3.dp.toPx()))
+                    drawCircle(Color.White, 6.dp.toPx(), Offset(nx, barTop))
+                    drawCircle(mark, 4.dp.toPx(), Offset(nx, barTop))
+                }
+
+                // ore: più fitte ingrandendo
+                val step = if (view.zoom >= 4f) 1 else if (view.zoom >= 2f) 3 else 6
+                for (hour in 0..24 step step) {
+                    val px = x(hour.toFloat())
+                    if (px < -1f || px > w + 1f) continue
+                    val label = layout("$hour", style(c.inkDim, 11, FontWeight.Medium))
+                    drawText(label, topLeft = Offset((px - label.size.width / 2f).coerceIn(0f, w - label.size.width), barTop + barH + 28.dp.toPx()))
+                }
             }
-
-            // orari di alba e tramonto scritti sulla barra
-            val dark = Color(0xFF4A2A06)
-            fun sunMark(cx: Float, up: Boolean) {
-                val base = barMid + 3.dp.toPx()
-                drawArc(dark, 180f, 180f, true, Offset(cx - 4.dp.toPx(), base - 4.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
-                drawLine(dark, Offset(cx - 7.dp.toPx(), base + 1.5f.dp.toPx()), Offset(cx + 7.dp.toPx(), base + 1.5f.dp.toPx()), 1.5f.dp.toPx())
-                val tip = base - (if (up) 10 else 6).dp.toPx()
-                val wing = tip + (if (up) 3 else -3).dp.toPx()
-                drawLine(dark, Offset(cx, base - 10.dp.toPx()), Offset(cx, base - 6.dp.toPx()), 1.5f.dp.toPx())
-                drawLine(dark, Offset(cx - 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
-                drawLine(dark, Offset(cx + 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
-            }
-            val riseText = layout(fmt.time(sunrise), style(dark, 11))
-            val setText = layout(fmt.time(sunset), style(dark, 11))
-            val riseX = x(rise) + 7.dp.toPx()
-            sunMark(riseX + 7.dp.toPx(), true)
-            drawText(riseText, topLeft = Offset(riseX + 17.dp.toPx(), barMid - riseText.size.height / 2f))
-            val setX = x(set) - 7.dp.toPx()
-            sunMark(setX - 7.dp.toPx(), false)
-            drawText(setText, topLeft = Offset(setX - 17.dp.toPx() - setText.size.width, barMid - setText.size.height / 2f))
-
-            // adesso, oppure l'ora scelta col dito
-            val h = if (sel != null) hourOf(sel.time) else hourOf(now)
-            if (sel != null || (today && h >= AXIS_FROM && h <= AXIS_TO)) {
-                val nx = x(h)
-                val mark = Color(0xFFF26A1B)
-                val label = layout(if (sel != null) fmt.hourLabel(sel.time) else "Ora", style(Color.White, 10))
-                val pillW = label.size.width + 14.dp.toPx()
-                val pillH = label.size.height + 4.dp.toPx()
-                val pillX = (nx - pillW / 2).coerceIn(0f, w - pillW)
-                val pillY = 22.dp.toPx()
-                drawLine(mark, Offset(nx, pillY + pillH / 2), Offset(nx, barTop + barH + 5.dp.toPx()), 2.dp.toPx())
-                drawRoundRect(mark, Offset(pillX, pillY), Size(pillW, pillH), CornerRadius(pillH / 2))
-                drawText(label, topLeft = Offset(pillX + 7.dp.toPx(), pillY + 2.dp.toPx()))
-                // il pallino sta sul bordo della barra per non coprire gli orari
-                drawCircle(Color.White, 6.dp.toPx(), Offset(nx, barTop))
-                drawCircle(mark, 4.dp.toPx(), Offset(nx, barTop))
-            }
-
-            // ore sotto la barra
-            listOf(5, 8, 11, 14, 17, 20, 22).forEach { hour ->
-                val t = layout("$hour:00", style(c.inkDim, 10, FontWeight.Medium))
-                drawText(t, topLeft = Offset((x(hour.toFloat()) - t.size.width / 2f).coerceIn(0f, w - t.size.width), barTop + barH + 11.dp.toPx()))
+        }
+        // legenda
+        val shown = (0..23).map { barSky(byHour[it]) }.toSet()
+        val keys = mutableListOf(
+            "Sole" to BarSky.SUN.day, "Nuvole" to BarSky.CLOUD.day, "Pioggia" to BarSky.RAIN.day,
+            "Notte serena" to BarSky.SUN.night, "Notte nuvolosa" to BarSky.CLOUD.night, "Temporale" to BarSky.STORM.day,
+        )
+        if (BarSky.SNOW in shown) keys += "Neve" to BarSky.SNOW.day
+        if (BarSky.UNKNOWN in shown) keys += "Senza dati" to BarSky.UNKNOWN.day
+        keys.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                row.forEach { (name, color) ->
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(color).border(1.dp, c.outline, RoundedCornerShape(5.dp)))
+                        Gap(5)
+                        Text(name, color = c.inkDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

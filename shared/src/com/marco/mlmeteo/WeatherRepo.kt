@@ -119,18 +119,20 @@ object WeatherRepo {
         val ht = h.getJSONArray("time")
         val hourStart = now.truncatedTo(ChronoUnit.HOURS)
         val hours = ArrayList<Hour>()
+        val past = ArrayList<Hour>()
         var visFallback = Double.NaN
         var uvFallback = Double.NaN
         for (i in 0 until ht.length()) {
             val t = parseLdt(ht.getString(i)) ?: continue
-            if (t.isBefore(hourStart)) continue
+            val isPast = t.isBefore(hourStart)
+            if (isPast && t.toLocalDate() != now.toLocalDate()) continue
             val temp = h.optJSONArray("temperature_2m")?.d(i) ?: Double.NaN
             if (!temp.ok()) continue
-            if (hours.isEmpty()) {
+            if (!isPast && hours.isEmpty()) {
                 visFallback = h.optJSONArray("visibility")?.d(i) ?: Double.NaN
                 uvFallback = h.optJSONArray("uv_index")?.d(i) ?: Double.NaN
             }
-            hours += Hour(
+            val hour = Hour(
                 time = t,
                 temp = temp,
                 code = (h.optJSONArray("weather_code")?.d(i) ?: 3.0).let { if (it.ok()) it.toInt() else 3 },
@@ -141,6 +143,7 @@ object WeatherRepo {
                 windDir = h.optJSONArray("wind_direction_10m")?.d(i) ?: Double.NaN,
                 gust = h.optJSONArray("wind_gusts_10m")?.d(i) ?: Double.NaN,
             )
+            if (isPast) past += hour else hours += hour
             if (hours.size >= 48) break
         }
         val d = o.getJSONObject("daily")
@@ -186,7 +189,7 @@ object WeatherRepo {
                 fixedDays = days.map { d -> if (d.uvMax.ok()) d else d.copy(uvMax = uvByDate[d.date] ?: Double.NaN) }
             } catch (ex: Exception) { }
         }
-        return Parsed(Forecast(fixed, hours, fixedDays, label, System.currentTimeMillis(), now), off)
+        return Parsed(Forecast(fixed, hours, fixedDays, label, System.currentTimeMillis(), now, todayPast = past), off)
     }
 
     /** MET Norway (YR.no): temperatura, cielo, vento e pioggia da api.met.no; alba, UV e visibilità da Open-Meteo. */
@@ -254,7 +257,7 @@ object WeatherRepo {
                 )
             }
         }.filter { byDay.containsKey(it.date) }
-        return Forecast(cur, if (hours.isEmpty()) b.hours else hours, days.ifEmpty { b.days }, "YR.no", System.currentTimeMillis(), b.localNow)
+        return Forecast(cur, if (hours.isEmpty()) b.hours else hours, days.ifEmpty { b.days }, "YR.no", System.currentTimeMillis(), b.localNow, todayPast = b.todayPast)
     }
 
     private fun severity(code: Int) = when (skyOf(code)) {
@@ -371,7 +374,7 @@ object WeatherRepo {
             spread > 3.0 || dis > 0.35 -> 0
             else -> 1
         }
-        Forecast(cur, hours, days, "Multimodello (${results.size} modelli)", System.currentTimeMillis(), base.localNow, conf, spread)
+        Forecast(cur, hours, days, "Multimodello (${results.size} modelli)", System.currentTimeMillis(), base.localNow, conf, spread, base.todayPast)
     }
 
     /** Temperatura e cielo attuali di ogni fonte, per la pagina "Fonte dati". */
