@@ -243,6 +243,7 @@ private fun PlacePage(place: Place) {
                 .filter { it != HomeItem.POLLEN || HomeEdit.editing || AppState.pollen[place.id] != null }
                 .filter { it != HomeItem.SEA || HomeEdit.editing || AppState.marine[place.id] != null }
                 .filter { it != HomeItem.CONFIDENCE || HomeEdit.editing || f.confidence >= 0 }
+                .filter { it != HomeItem.TIMELINE || HomeEdit.editing || timelineDay(f) != null }
                 .filter { it != HomeItem.TREND || HomeEdit.editing || trendOf(f.days, f.localNow.toLocalDate()) != null }
                 .filter { it != HomeItem.ALERTS || HomeEdit.editing || !AppState.alerts[place.id].isNullOrEmpty() || AlertsRepo.status[place.id]?.failed?.isNotEmpty() == true }
             val block: @Composable (HomeItem) -> Unit = { item ->
@@ -250,6 +251,7 @@ private fun PlacePage(place: Place) {
                     HomeItem.ALERTS -> AlertsBanner(place)
                     HomeItem.MAIN -> MainCard(place, f, fmt, err)
                     HomeItem.DAYPARTS -> DayPartsCard(f, fmt)
+                    HomeItem.TIMELINE -> TimelineCard(place, f, fmt)
                     HomeItem.TREND -> TrendCard(f)
                     HomeItem.SOURCE -> SourceLine(f)
                     HomeItem.HOURS -> HoursCard(place, f, fmt)

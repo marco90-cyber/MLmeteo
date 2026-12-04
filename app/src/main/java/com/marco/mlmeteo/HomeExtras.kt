@@ -33,6 +33,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.TextStyle as UiTextStyle
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.TextStyle
@@ -117,6 +131,137 @@ private fun RainBox(p: DayPart, fmt: Fmt, ink: Color, bg: Color) {
         Gap(4)
         Column {
             lines.ifEmpty { listOf("—") }.forEach { Text(it, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ barra del sole di oggi
+
+private const val AXIS_FROM = 5f
+private const val AXIS_TO = 22f
+
+private fun localTime(f: Forecast): LocalDateTime = f.localNow.plusSeconds((System.currentTimeMillis() - f.fetchedAt) / 1000)
+
+/** Il giorno mostrato dalla barra: oggi, o domani dalle 22 in poi. Null se la fonte non dà alba e tramonto. */
+fun timelineDay(f: Forecast, now: LocalDateTime = localTime(f)): Day? {
+    val date = if (now.hour >= AXIS_TO.toInt()) now.toLocalDate().plusDays(1) else now.toLocalDate()
+    return f.days.firstOrNull { it.date == date }?.takeIf { it.sunrise != null && it.sunset != null }
+}
+
+private fun hourOf(t: LocalDateTime) = t.hour + t.minute / 60f
+
+@Composable
+fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
+    val c = LocalAppColors.current
+    // l'indicatore "Ora" avanza anche a schermata ferma
+    val now by produceState(localTime(f), f) {
+        while (true) {
+            value = localTime(f)
+            delay(30_000)
+        }
+    }
+    val day = timelineDay(f, now) ?: return
+    val sunrise = day.sunrise ?: return
+    val sunset = day.sunset ?: return
+    val today = day.date == now.toLocalDate()
+    val measurer = rememberTextMeasurer()
+    Column(
+        Modifier.fillMaxWidth().uiCard().clickable { openHourly(place, if (today) null else day.date) }.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(if (today) "Oggi, ora per ora" else "Domani, ora per ora", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+        Text("sole dalle ${fmt.time(sunrise)} alle ${fmt.time(sunset)}", color = c.inkDim, fontSize = 12.sp)
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(104.dp)) {
+            val w = size.width
+            fun x(hour: Float) = ((hour - AXIS_FROM) / (AXIS_TO - AXIS_FROM)).coerceIn(0f, 1f) * w
+            fun style(color: Color, size: Int, weight: FontWeight = FontWeight.Bold) =
+                UiTextStyle(color = color, fontSize = size.sp, fontWeight = weight)
+            fun layout(text: String, st: UiTextStyle) = measurer.measure(AnnotatedString(text), st, maxLines = 1, softWrap = false)
+
+            val barTop = 46.dp.toPx()
+            val barH = 30.dp.toPx()
+            val barMid = barTop + barH / 2
+
+            // fasce: sfondo alternato e nome
+            drawRoundRect(
+                c.ink.copy(alpha = 0.06f), Offset(x(12f), 0f), Size(x(18f) - x(12f), barTop + barH + 6.dp.toPx()),
+                CornerRadius(10.dp.toPx()),
+            )
+            listOf(Triple("MATTINA", AXIS_FROM, 12f), Triple("POMERIGGIO", 12f, 18f), Triple("SERA", 18f, AXIS_TO)).forEach { (name, a, b) ->
+                val t = layout(name, style(c.inkDim, 10))
+                drawText(t, topLeft = Offset((x(a) + x(b) - t.size.width) / 2, 4.dp.toPx()))
+            }
+
+            // barra: notte blu, giorno giallo, arancio ad alba e tramonto
+            val night = Color(0xFF26306B)
+            val orange = Color(0xFFFF9D3D)
+            val yellow = Color(0xFFFFD763)
+            val rise = hourOf(sunrise)
+            val set = hourOf(sunset)
+            var last = 0f
+            val stops = listOf(
+                AXIS_FROM to night, rise - 0.45f to night, rise to orange, rise + 0.9f to yellow,
+                set - 0.9f to yellow, set to orange, set + 0.45f to night, AXIS_TO to night,
+            ).map { (hour, color) ->
+                last = maxOf(last, x(hour) / w)
+                last to color
+            }.toTypedArray()
+            drawRoundRect(
+                Brush.horizontalGradient(*stops, startX = 0f, endX = w), Offset(0f, barTop), Size(w, barH),
+                CornerRadius(barH / 2),
+            )
+
+            // luna a sinistra, se prima dell'alba c'è abbastanza notte
+            if (x(rise - 0.45f) > 26.dp.toPx()) {
+                val moon = Path().apply { addOval(Rect(Offset(14.dp.toPx(), barMid), 6.dp.toPx())) }
+                val bite = Path().apply { addOval(Rect(Offset(17.5f.dp.toPx(), barMid - 2.5f.dp.toPx()), 5.5f.dp.toPx())) }
+                drawPath(Path.combine(PathOperation.Difference, moon, bite), Color(0xFFF3ECC8))
+            }
+
+            // orari di alba e tramonto scritti sulla barra
+            val dark = Color(0xFF4A2A06)
+            fun sunMark(cx: Float, up: Boolean) {
+                val base = barMid + 3.dp.toPx()
+                drawArc(dark, 180f, 180f, true, Offset(cx - 4.dp.toPx(), base - 4.dp.toPx()), Size(8.dp.toPx(), 8.dp.toPx()))
+                drawLine(dark, Offset(cx - 7.dp.toPx(), base + 1.5f.dp.toPx()), Offset(cx + 7.dp.toPx(), base + 1.5f.dp.toPx()), 1.5f.dp.toPx())
+                val tip = base - (if (up) 10 else 6).dp.toPx()
+                val wing = tip + (if (up) 3 else -3).dp.toPx()
+                drawLine(dark, Offset(cx, base - 10.dp.toPx()), Offset(cx, base - 6.dp.toPx()), 1.5f.dp.toPx())
+                drawLine(dark, Offset(cx - 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
+                drawLine(dark, Offset(cx + 3.dp.toPx(), wing), Offset(cx, tip), 1.5f.dp.toPx())
+            }
+            val riseText = layout(fmt.time(sunrise), style(dark, 11))
+            val setText = layout(fmt.time(sunset), style(dark, 11))
+            val riseX = x(rise) + 7.dp.toPx()
+            sunMark(riseX + 7.dp.toPx(), true)
+            drawText(riseText, topLeft = Offset(riseX + 17.dp.toPx(), barMid - riseText.size.height / 2f))
+            val setX = x(set) - 7.dp.toPx()
+            sunMark(setX - 7.dp.toPx(), false)
+            drawText(setText, topLeft = Offset(setX - 17.dp.toPx() - setText.size.width, barMid - setText.size.height / 2f))
+
+            // adesso
+            val h = hourOf(now)
+            if (today && h >= AXIS_FROM && h <= AXIS_TO) {
+                val nx = x(h)
+                val mark = Color(0xFFF26A1B)
+                val label = layout("Ora", style(Color.White, 10))
+                val pillW = label.size.width + 14.dp.toPx()
+                val pillH = label.size.height + 4.dp.toPx()
+                val pillX = (nx - pillW / 2).coerceIn(0f, w - pillW)
+                val pillY = 22.dp.toPx()
+                drawLine(mark, Offset(nx, pillY + pillH / 2), Offset(nx, barTop + barH + 5.dp.toPx()), 2.dp.toPx())
+                drawRoundRect(mark, Offset(pillX, pillY), Size(pillW, pillH), CornerRadius(pillH / 2))
+                drawText(label, topLeft = Offset(pillX + 7.dp.toPx(), pillY + 2.dp.toPx()))
+                // il pallino sta sul bordo della barra per non coprire gli orari
+                drawCircle(Color.White, 6.dp.toPx(), Offset(nx, barTop))
+                drawCircle(mark, 4.dp.toPx(), Offset(nx, barTop))
+            }
+
+            // ore sotto la barra
+            listOf(5, 8, 11, 14, 17, 20, 22).forEach { hour ->
+                val t = layout("$hour:00", style(c.inkDim, 10, FontWeight.Medium))
+                drawText(t, topLeft = Offset((x(hour.toFloat()) - t.size.width / 2f).coerceIn(0f, w - t.size.width), barTop + barH + 11.dp.toPx()))
+            }
         }
     }
 }

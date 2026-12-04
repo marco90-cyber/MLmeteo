@@ -377,7 +377,7 @@ fun HomeItemsScreen() {
 private fun MiniBlock(item: HomeItem, modifier: Modifier) {
     val c = LocalAppColors.current
     val h = when (item) {
-        HomeItem.MAIN -> 46; HomeItem.DAYPARTS -> 40; HomeItem.SOURCE -> 12; HomeItem.DAYS -> 52; HomeItem.HOURS -> 30
+        HomeItem.MAIN -> 46; HomeItem.DAYPARTS -> 40; HomeItem.TIMELINE -> 32; HomeItem.SOURCE -> 12; HomeItem.DAYS -> 52; HomeItem.HOURS -> 30
         HomeItem.RADAR -> 36; else -> 24
     }
     Box(

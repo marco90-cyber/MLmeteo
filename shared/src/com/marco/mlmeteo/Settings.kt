@@ -5,6 +5,7 @@ enum class HomeItem(val id: String, val title: String, val locked: Boolean = fal
     ALERTS("alerts", "Allerte meteo"),
     MAIN("main", "Card principale", locked = true),
     DAYPARTS("dayparts", "Fasce della giornata"),
+    TIMELINE("timeline", "Oggi, ora per ora"),
     SOURCE("source", "Fonte dei dati", locked = true),
     HOURS("hours", "Prossime ore"),
     GRAPH("graph", "Grafico temperatura"),
@@ -32,7 +33,7 @@ enum class HomeItem(val id: String, val title: String, val locked: Boolean = fal
 
 /** Ordine iniziale della Home. */
 val DefaultHomeOrder: List<String> by lazy {
-    val top = listOf(HomeItem.ALERTS, HomeItem.MAIN, HomeItem.DAYPARTS, HomeItem.HOURS, HomeItem.DAYS, HomeItem.TREND, HomeItem.SOURCE)
+    val top = listOf(HomeItem.ALERTS, HomeItem.MAIN, HomeItem.DAYPARTS, HomeItem.TIMELINE, HomeItem.HOURS, HomeItem.DAYS, HomeItem.TREND, HomeItem.SOURCE)
     (top + HomeItem.entries.filter { it !in top }).map { it.id }
 }
 
@@ -94,6 +95,9 @@ data class Settings(
     /** Ordine completo: aggiunge in fondo eventuali elementi nuovi. */
     fun orderedItems(): List<HomeItem> {
         val list = homeOrder.mapNotNull { HomeItem.byId(it) }.distinct().toMutableList()
+        // la barra del sole nasce sotto le fasce, anche se l'ordine è stato cambiato
+        val parts = list.indexOf(HomeItem.DAYPARTS)
+        if (HomeItem.TIMELINE !in list && parts >= 0) list.add(parts + 1, HomeItem.TIMELINE)
         // elementi nuovi: al loro posto predefinito
         HomeItem.entries.forEachIndexed { i, item -> if (item !in list) list.add(i.coerceAtMost(list.size), item) }
         return list
