@@ -84,6 +84,7 @@ object WeatherRepo {
 
     /** Scarica la previsione per la fonte scelta. */
     suspend fun forecast(place: Place, source: Source, keys: Map<String, String> = emptyMap()): Forecast = withContext(Dispatchers.IO) {
+        if (FakeWeather.isFake(place)) return@withContext FakeWeather.forecast()
         when (source.kind) {
             SourceKind.OPEN_METEO -> openMeteo(place, source.model, source.short).forecast
             SourceKind.METNO -> metno(place)
@@ -384,6 +385,7 @@ object WeatherRepo {
 
     /** Temperatura e cielo attuali di ogni fonte, per la pagina "Fonte dati". */
     suspend fun compareAll(place: Place): Map<String, Pair<Double, Int>?> = coroutineScope {
+        if (FakeWeather.isFake(place)) return@coroutineScope emptyMap<String, Pair<Double, Int>?>()
         Sources.free.map { s ->
             async(Dispatchers.IO) {
                 s.id to try {
@@ -395,6 +397,7 @@ object WeatherRepo {
     }
 
     suspend fun airQuality(place: Place): AirQuality? = withContext(Dispatchers.IO) {
+        if (FakeWeather.isFake(place)) return@withContext FakeWeather.air()
         try {
             val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
                 "&current=european_aqi,pm2_5,pm10&timezone=auto"
@@ -405,6 +408,7 @@ object WeatherRepo {
 
     /** Polline (Open-Meteo / CAMS, solo Europa): null se non disponibile o fuori stagione per tutti i tipi. */
     suspend fun pollen(place: Place): Pollen? = withContext(Dispatchers.IO) {
+        if (FakeWeather.isFake(place)) return@withContext FakeWeather.pollen()
         try {
             val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
                 "&current=alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto"
@@ -416,6 +420,7 @@ object WeatherRepo {
 
     /** Mare (Open-Meteo Marine): null per le località lontane dal mare. */
     suspend fun marine(place: Place): Marine? = withContext(Dispatchers.IO) {
+        if (FakeWeather.isFake(place)) return@withContext FakeWeather.marine()
         try {
             val url = "https://marine-api.open-meteo.com/v1/marine?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
                 "&current=wave_height,wave_period,wave_direction,sea_surface_temperature&timezone=auto"
@@ -426,6 +431,8 @@ object WeatherRepo {
     }
 
     suspend fun searchPlaces(query: String): List<Place> = withContext(Dispatchers.IO) {
+        // località di prova: solo scrivendo il nome per intero
+        if (query.trim().equals(FakeWeather.place.name, ignoreCase = true)) return@withContext listOf(FakeWeather.place)
         val q = URLEncoder.encode(query.trim(), "UTF-8")
         val o = JSONObject(Net.get("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=15&language=it&format=json"))
         val arr = o.optJSONArray("results") ?: return@withContext emptyList()

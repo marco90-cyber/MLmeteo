@@ -187,9 +187,10 @@ private fun scale(v: Double, stops: List<Pair<Double, Color>>): Color = colorAt(
 fun RadarPreview(place: Place) {
     val c = LocalAppColors.current
     // anteprima con l'ultimo radar osservato della Protezione Civile
-    LaunchedEffect(Unit) { DpcCache.ensure() }
+    val fake = FakeWeather.isFake(place)
+    LaunchedEffect(fake) { if (!fake) DpcCache.ensure() }
     val state = remember(place.id) { MapState(place.lat, place.lon, 6.0) }
-    val dpcFrames = DpcCache.frames
+    val dpcFrames = if (fake) FakeWeather.radar() else DpcCache.frames
     val dpcImg = remember(dpcFrames) { dpcFrames?.lastOrNull { !it.forecast }?.let { DpcRadar.render(it.q) } }
     val layers = listOf(baseLayer(c.dark, AppState.settings.mapBrightness / 100f))
     TileMap(state, layers, interactive = false) { project, _ ->
@@ -382,8 +383,9 @@ fun RadarScreen() {
     var reload by remember { mutableIntStateOf(0) }
 
     // --- radar Protezione Civile
-    LaunchedEffect(mode) { if (mode == RadarMode.DPC) DpcCache.ensure() }
-    val dpc = DpcCache.frames
+    val fake = FakeWeather.isFake(place)
+    LaunchedEffect(mode, fake) { if (mode == RadarMode.DPC && !fake) DpcCache.ensure() }
+    val dpc = if (fake) FakeWeather.radar() else DpcCache.frames
     var dpcIndex by remember { mutableIntStateOf(-1) }
     LaunchedEffect(dpc) { dpc?.let { l -> dpcIndex = l.indexOfLast { !it.forecast }.coerceAtLeast(0) } }
     val dpcImages = remember(dpc) { LruCache<Int, ImageBitmap>(4) }
@@ -543,7 +545,7 @@ fun RadarScreen() {
             when {
                 mode == RadarMode.MODEL && isIcon2i -> i2?.let { if (it.times.isNotEmpty()) i2Index = (i2Index + 1) % it.times.size }
                 mode == RadarMode.MODEL -> if (gridCount > 0) hour = (hour + 1) % gridCount
-                mode == RadarMode.DPC -> DpcCache.frames?.let { if (it.isNotEmpty()) dpcIndex = (dpcIndex + 1) % it.size }
+                mode == RadarMode.DPC -> (if (fake) FakeWeather.radar() else DpcCache.frames)?.let { if (it.isNotEmpty()) dpcIndex = (dpcIndex + 1) % it.size }
             }
             phase = 0f
         }
@@ -761,10 +763,12 @@ fun RadarScreen() {
                         val l = dpc
                         count = l?.size ?: 0
                         index = dpcIndex
-                        busy = DpcCache.loading
+                        busy = !fake && DpcCache.loading
                         val f = l?.getOrNull(dpcIndex)
                         future = f?.forecast == true
                         label = when {
+                            fake && f != null -> "PROVA · " + Instant.ofEpochMilli(f.time).atZone(ZoneId.systemDefault())
+                                .format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY)) + if (f.forecast) " · previsto" else ""
                             DpcCache.loading -> DpcCache.progress.ifBlank { "Scarico il radar…" }
                             DpcCache.error != null -> "Errore: ${DpcCache.error}"
                             f != null -> Instant.ofEpochMilli(f.time).atZone(ZoneId.systemDefault())
@@ -794,7 +798,7 @@ fun RadarScreen() {
                             playing = false
                             Tiles.clearFailed()
                             when {
-                                mode == RadarMode.DPC -> scope.launch { DpcCache.ensure(force = true) }
+                                mode == RadarMode.DPC -> if (!fake) scope.launch { DpcCache.ensure(force = true) }
                                 isIcon2i -> { HiResCache.clear(); reload++ }
                                 else -> reload++
                             }

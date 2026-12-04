@@ -992,7 +992,8 @@ object Widgets {
             if (bm != null) cv.drawBitmap(bm, null, RectF(dx, dy, dx + size, dy + size), tilePaint) else missing++
         }
         // radar
-        val fr = RadarWidgetData.frame(ctx)
+        val fr = if (FakeWeather.isFake(place)) FakeWeather.radar().last { !it.forecast }.let { RadarWidgetData.Cached(it.time, it.q) }
+            else RadarWidgetData.frame(ctx)
         val inside = DpcRadar.contains(place.lat, place.lon)
         if (fr != null) {
             val gw = DpcRadar.W; val gh = DpcRadar.H
@@ -1030,7 +1031,7 @@ object Widgets {
         val label = when {
             !inside -> "Radar disponibile solo in Italia"
             fr == null || missing > 0 && busy -> if (busy) "Aggiornamento…" else "Tocca ⟳ per scaricare"
-            else -> "Radar " + p.fmt.time(Instant.ofEpochMilli(fr.time).atZone(ZoneId.systemDefault()).toLocalDateTime()) +
+            else -> (if (FakeWeather.isFake(place)) "PROVA · " else "") + "Radar " + p.fmt.time(Instant.ofEpochMilli(fr.time).atZone(ZoneId.systemDefault()).toLocalDateTime()) +
                 (if (cfg.showUpdated) "" else "")
         }
         val tp = p.text(12f, c.ink, true)

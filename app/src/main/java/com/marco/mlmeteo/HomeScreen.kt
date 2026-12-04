@@ -53,6 +53,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -239,6 +240,7 @@ private fun PlacePage(place: Place) {
         ) {
             Spacer(Modifier.height(2.dp))
             if (HomeEdit.editing) EditBar()
+            if (FakeWeather.isFake(place)) FakePanel(place)
             val items = s.orderedItems().filter { s.visible(it) }
                 .filter { it != HomeItem.POLLEN || HomeEdit.editing || AppState.pollen[place.id] != null }
                 .filter { it != HomeItem.SEA || HomeEdit.editing || AppState.marine[place.id] != null }
@@ -280,6 +282,33 @@ private fun PlacePage(place: Place) {
             }
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+// ------------------------------------------------------------------ Meteolandia
+
+/** Selettore della località di prova: fissa una condizione (e giorno o notte) per tutta l'app. */
+@Composable
+private fun FakePanel(place: Place) {
+    val c = LocalAppColors.current
+    fun apply() { Prefs.saveFake(AppState.app); AppState.refresh(place) }
+    @Composable
+    fun Chips(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            options.forEach { (id, label) ->
+                val sel = id == selected
+                Text(
+                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (sel) c.accentContainer else c.card2)
+                        .clickable { onPick(id) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().uiCard().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("PROVA · scegli il meteo", color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 16.dp))
+        Chips(listOf("auto" to "Sequenza") + FakeWeather.scenarios.map { it.id to it.label }, FakeWeather.scenario) { FakeWeather.scenario = it; apply() }
+        Chips(listOf("auto" to "Ora vera", "day" to "Giorno", "night" to "Notte"), FakeWeather.moment) { FakeWeather.moment = it; apply() }
     }
 }
 

@@ -62,10 +62,12 @@ object AlertsRepo {
      * (vento forte e pioggia forte, vedi [SevereAlerts]).
      */
     suspend fun forPlace(p: Place, force: Boolean = false, f: Forecast? = null, s: Settings? = null): List<Alert> {
-        val official = official(p, force)
+        // località di prova: allerte finte più quelle calcolate dalla previsione finta, tutte marcate "PROVA"
+        val official = if (FakeWeather.isFake(p)) FakeWeather.alerts() else official(p, force)
         if (f == null || s == null) return official
         val computed = try { withContext(Dispatchers.Default) { SevereAlerts.compute(p, f, s) } } catch (e: Exception) { emptyList() }
-        return (official + computed).sortedWith(compareByDescending<Alert> { it.level }.thenBy { it.start })
+        val marked = if (FakeWeather.isFake(p)) computed.map { it.copy(title = "PROVA · ${it.title}") } else computed
+        return (official + marked).sortedWith(compareByDescending<Alert> { it.level }.thenBy { it.start })
     }
 
     private suspend fun official(p: Place, force: Boolean): List<Alert> = withContext(Dispatchers.IO) {

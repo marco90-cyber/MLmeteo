@@ -166,7 +166,18 @@ object Prefs {
             .apply()
     }
 
+    /** Scelta del pannello di Meteolandia (serve anche ai widget e al lavoro in background). */
+    fun saveFake(ctx: Context) {
+        sp(ctx).edit().putString("fakeScenario", FakeWeather.scenario).putString("fakeMoment", FakeWeather.moment).apply()
+    }
+
+    private fun loadFake(ctx: Context) {
+        FakeWeather.scenario = sp(ctx).getString("fakeScenario", null) ?: "auto"
+        FakeWeather.moment = sp(ctx).getString("fakeMoment", null) ?: "auto"
+    }
+
     fun loadPlaces(ctx: Context): List<Place> = try {
+        loadFake(ctx)
         val a = JSONArray(sp(ctx).getString("places", "[]"))
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
