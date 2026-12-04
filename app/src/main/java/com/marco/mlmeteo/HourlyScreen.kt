@@ -2,61 +2,40 @@ package com.marco.mlmeteo
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.WbTwilight
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.abs
 
 /** Cosa mostra la schermata "Ora per ora". */
 object HourlyNav {
@@ -73,7 +52,7 @@ fun openHourly(place: Place, date: LocalDate? = null, list: Boolean = false) {
     Nav.go(Screen.HOURLY)
 }
 
-private fun relativeDay(d: LocalDate, today: LocalDate): String = when (d) {
+internal fun relativeDay(d: LocalDate, today: LocalDate): String = when (d) {
     today -> "Oggi"
     today.plusDays(1) -> "Domani"
     today.plusDays(2) -> "Dopodomani"
@@ -102,95 +81,6 @@ fun HourlyScreen() {
         }
         val fmt = Fmt(AppState.settings)
         if (HourlyNav.view == "list") HourList(f, fmt) else SkyView(f, fmt)
-    }
-}
-
-/** Il cielo dell'ora scelta: si trascina a destra e sinistra per scorrere il tempo. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SkyView(f: Forecast, fmt: Fmt) {
-    val c = LocalAppColors.current
-    val hours = f.hours
-    val start = remember { hours.indexOfFirst { it.time.toLocalDate() == HourlyNav.date }.coerceAtLeast(0) }
-    val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
-    val scope = rememberCoroutineScope()
-    // l'ora selezionata è quella più vicina al centro della striscia
-    val selected by remember(state) {
-        derivedStateOf {
-            val info = state.layoutInfo
-            val center = (info.viewportStartOffset + info.viewportEndOffset) / 2
-            info.visibleItemsInfo.minByOrNull { abs(it.offset + it.size / 2 - center) }?.index ?: start
-        }
-    }
-    val h = hours[selected.coerceIn(0, hours.lastIndex)]
-    var playing by remember { mutableStateOf(AppState.settings.animations != "off") }
-    val sky = skyOf(h.code)
-    val fx = rememberFx(sky, if (playing) "always" else "off", sky to playing)
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(relativeDay(h.time.toLocalDate(), f.localNow.toLocalDate()).uppercase(Locale.ITALY), color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(fmt.time(h.time), color = c.inkDim, fontSize = 32.sp)
-            Gap(14)
-            Text(fmt.temp(h.temp), color = c.ink, fontSize = 56.sp, fontWeight = FontWeight.ExtraBold)
-        }
-        Text(conditionText(h.code, h.isDay), color = c.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        val details = listOf(
-            listOf(windFeel(h.wind), if (h.wind.ok()) fmt.wind(h.wind) else "").filter { it.isNotEmpty() }.joinToString(" "),
-            fmt.rainShort(h.precipProb, h.precip).let { if (it.isEmpty()) "" else "pioggia $it" },
-        ).filter { it.isNotEmpty() }.joinToString(" · ")
-        Text(details.ifEmpty { " " }, color = c.inkDim, fontSize = 14.sp, textAlign = TextAlign.Center)
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.card)) {
-            Box(
-                Modifier.fillMaxWidth().height(300.dp).draggable(
-                    rememberDraggableState { d -> state.dispatchRawDelta(-d) },
-                    Orientation.Horizontal,
-                    onDragStopped = { state.animateScrollToItem(selected) },
-                ),
-                contentAlignment = Alignment.Center,
-            ) {
-                WeatherBackdrop(Modifier.matchParentSize(), sky, h.isDay, h.precip, fx, animate = playing)
-                WeatherIcon(h.code, h.isDay, 150.dp, phase = fx.phase, amp = if (playing) fx.amp else 0f)
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(12.dp).size(48.dp).clip(CircleShape).background(c.accent)
-                        .clickable { playing = !playing },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (playing) "Ferma" else "Anima", tint = c.bg)
-                }
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val side = ((maxWidth - 60.dp) / 2).coerceAtLeast(0.dp)
-                LazyRow(
-                    state = state, flingBehavior = rememberSnapFlingBehavior(state),
-                    contentPadding = PaddingValues(horizontal = side), modifier = Modifier.padding(vertical = 10.dp),
-                ) {
-                    itemsIndexed(hours) { i, x ->
-                        val sel = i == selected
-                        Column(
-                            Modifier.width(60.dp).clip(RoundedCornerShape(20.dp))
-                                .background(if (sel) c.accentContainer else Color.Transparent)
-                                .clickable { scope.launch { state.animateScrollToItem(i) } }
-                                .padding(vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            val ink = if (sel) c.onAccentContainer else c.ink
-                            WeatherIcon(x.code, x.isDay, 28.dp)
-                            Text(fmt.temp(x.temp), color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Text(if (i == 0) "Ora" else x.time.format(DateTimeFormatter.ofPattern(if (AppState.settings.clock24) "HH" else "h a", Locale.ITALY)),
-                                color = ink, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-        Button(onClick = { scope.launch { state.animateScrollToItem(0) } }) { Text("Torna a ora") }
-        Text("Trascina il cielo per scorrere le prossime ore", color = c.inkDim, fontSize = 13.sp, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(bottom = 16.dp))
     }
 }
 

@@ -145,7 +145,7 @@ object WeatherRepo {
                 feels = h.optJSONArray("apparent_temperature")?.d(i) ?: Double.NaN,
             )
             if (isPast) past += hour else hours += hour
-            if (hours.size >= 48) break
+            if (hours.size >= 96) break
         }
         val d = o.getJSONObject("daily")
         val dt = d.getJSONArray("time")
@@ -220,7 +220,7 @@ object WeatherRepo {
             val rain = next?.optJSONObject("details")?.d("precipitation_amount") ?: Double.NaN
             if (!t.isBefore(hourStart)) {
                 if (first == null) first = e
-                if (hours.size < 48 && data.has("next_1_hours")) {
+                if (hours.size < 96 && data.has("next_1_hours")) {
                     val isDay = b.days.firstOrNull { it.date == t.toLocalDate() }?.let { d ->
                         val sr = d.sunrise; val ss = d.sunset
                         sr == null || ss == null || (!t.isBefore(sr) && t.isBefore(ss))
