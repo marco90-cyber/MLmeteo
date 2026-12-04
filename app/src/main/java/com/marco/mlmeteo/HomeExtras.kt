@@ -47,6 +47,13 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import kotlinx.coroutines.delay
 import androidx.compose.ui.text.TextStyle as UiTextStyle
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlin.math.abs
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.TextStyle
@@ -165,13 +172,44 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
     val sunset = day.sunset ?: return
     val today = day.date == now.toLocalDate()
     val measurer = rememberTextMeasurer()
+    // trascinando il dito sulla barra si legge il meteo di quell'ora
+    val dayHours = f.hours.filter { it.time.toLocalDate() == day.date && it.time.hour >= AXIS_FROM && it.time.hour <= AXIS_TO }
+    var selected by remember(day.date, f) { mutableStateOf<Hour?>(null) }
+    var dragging by remember { mutableStateOf(false) }
+    LaunchedEffect(selected, dragging) {
+        if (!dragging && selected != null) {
+            delay(5_000)
+            selected = null
+        }
+    }
+    val touch = if (HomeEdit.editing || dayHours.isEmpty()) Modifier else Modifier.pointerInput(day.date, f) {
+        // le ore già passate non ci sono nei dati: il dito si ferma alla prima disponibile
+        fun pick(px: Float) {
+            val hour = AXIS_FROM + px / size.width * (AXIS_TO - AXIS_FROM)
+            selected = dayHours.minByOrNull { abs(it.time.hour - hour) }
+        }
+        detectHorizontalDragGestures(
+            onDragStart = { dragging = true; pick(it.x) },
+            onDragEnd = { dragging = false },
+            onDragCancel = { dragging = false },
+        ) { change, _ -> change.consume(); pick(change.position.x) }
+    }
     Column(
         Modifier.fillMaxWidth().uiCard().clickable { openHourly(place, if (today) null else day.date) }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(if (today) "Oggi, ora per ora" else "Domani, ora per ora", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-        Text("sole dalle ${fmt.time(sunrise)} alle ${fmt.time(sunset)}", color = c.inkDim, fontSize = 12.sp)
-        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(104.dp)) {
+        val sel = selected
+        val info = if (sel == null) "sole dalle ${fmt.time(sunrise)} alle ${fmt.time(sunset)}" else {
+            val rain = fmt.rainShort(sel.precipProb, sel.precip)
+            listOf(fmt.temp(sel.temp), conditionText(sel.code, sel.isDay), if (rain.isEmpty()) "" else "pioggia $rain")
+                .filter { it.isNotEmpty() }.joinToString(" · ")
+        }
+        Text(
+            info, color = if (sel == null) c.inkDim else c.ink, fontSize = 12.sp,
+            fontWeight = if (sel == null) FontWeight.Normal else FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(104.dp).then(touch)) {
             val w = size.width
             fun x(hour: Float) = ((hour - AXIS_FROM) / (AXIS_TO - AXIS_FROM)).coerceIn(0f, 1f) * w
             fun style(color: Color, size: Int, weight: FontWeight = FontWeight.Bold) =
@@ -239,12 +277,12 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
             sunMark(setX - 7.dp.toPx(), false)
             drawText(setText, topLeft = Offset(setX - 17.dp.toPx() - setText.size.width, barMid - setText.size.height / 2f))
 
-            // adesso
-            val h = hourOf(now)
-            if (today && h >= AXIS_FROM && h <= AXIS_TO) {
+            // adesso, oppure l'ora scelta col dito
+            val h = if (sel != null) hourOf(sel.time) else hourOf(now)
+            if (sel != null || (today && h >= AXIS_FROM && h <= AXIS_TO)) {
                 val nx = x(h)
                 val mark = Color(0xFFF26A1B)
-                val label = layout("Ora", style(Color.White, 10))
+                val label = layout(if (sel != null) fmt.hourLabel(sel.time) else "Ora", style(Color.White, 10))
                 val pillW = label.size.width + 14.dp.toPx()
                 val pillH = label.size.height + 4.dp.toPx()
                 val pillX = (nx - pillW / 2).coerceIn(0f, w - pillW)
