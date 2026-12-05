@@ -338,6 +338,16 @@ private fun HomeSkeleton() {
 
 @Composable
 private fun MainCard(place: Place, f: Forecast, fmt: Fmt, err: String?) {
+    // sopra il cielo a colori pieni si usano testo bianco e pannelli presi dal cielo
+    val scene = sceneOf(f.current)
+    val colors = skyInk(scene, LocalAppColors.current)
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides colors) {
+        MainCardContent(place, f, fmt, err, scene)
+    }
+}
+
+@Composable
+private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, scene: Scene) {
     val c = LocalAppColors.current
     val cur = f.current
     val today = f.days.firstOrNull()
@@ -350,10 +360,7 @@ private fun MainCard(place: Place, f: Forecast, fmt: Fmt, err: String?) {
     val tAnim = remember { androidx.compose.animation.core.Animatable(tTarget - 8f) }
     LaunchedEffect(tTarget, mode) { if (mode == "off") tAnim.snapTo(tTarget) else tAnim.animateTo(tTarget, tween(900)) }
     // ombra morbida: il testo resta leggibile sopra l'effetto
-    val shadow = androidx.compose.ui.graphics.Shadow(
-        if (c.dark) Color.Black.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.8f),
-        androidx.compose.ui.geometry.Offset(0f, 1.5f), 10f,
-    )
+    val shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.5f), androidx.compose.ui.geometry.Offset(0f, 1.5f), 10f)
     Box(
         Modifier.fillMaxWidth().uiCard()
             .clickable(
@@ -361,13 +368,7 @@ private fun MainCard(place: Place, f: Forecast, fmt: Fmt, err: String?) {
                 indication = null,
             ) { if (mode != "off") taps++ },
     ) {
-        WeatherBackdrop(Modifier.matchParentSize(), sky, cur.isDay, cur.precip, fx, animate = mode == "always" || mode == "once")
-        // velo leggero dietro al testo
-        Box(Modifier.matchParentSize().background(
-            androidx.compose.ui.graphics.Brush.horizontalGradient(
-                listOf(Color.Transparent, c.card.copy(alpha = 0.35f), c.card.copy(alpha = 0.15f)),
-            ),
-        ))
+        WeatherBackdrop(Modifier.matchParentSize(), scene, fx)
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val textShadow = androidx.compose.ui.text.TextStyle(shadow = shadow)
             // località, ricerca e condivisione

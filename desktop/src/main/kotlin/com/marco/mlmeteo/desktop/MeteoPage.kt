@@ -90,6 +90,9 @@ import com.marco.mlmeteo.levelName
 import com.marco.mlmeteo.moonInfo
 import com.marco.mlmeteo.ok
 import com.marco.mlmeteo.rememberFx
+import com.marco.mlmeteo.skyInk
+import com.marco.mlmeteo.sceneOf
+import com.marco.mlmeteo.Scene
 import com.marco.mlmeteo.rememberGrow
 import com.marco.mlmeteo.skyOf
 import com.marco.mlmeteo.uiCard
@@ -270,6 +273,15 @@ private fun PlacePicker(place: Place) {
 /** Intestazione grande, senza scheda: icona animata, condizione, temperatura; a destra località e dettagli. */
 @Composable
 private fun Header(place: Place, f: Forecast, fmt: Fmt) {
+    val scene = sceneOf(f.current)
+    val colors = skyInk(scene, LocalAppColors.current)
+    androidx.compose.runtime.CompositionLocalProvider(LocalAppColors provides colors) {
+        HeaderContent(place, f, fmt, scene)
+    }
+}
+
+@Composable
+private fun HeaderContent(place: Place, f: Forecast, fmt: Fmt, scene: Scene) {
     val c = LocalAppColors.current
     val cur = f.current
     val today = f.days.firstOrNull()
@@ -278,7 +290,7 @@ private fun Header(place: Place, f: Forecast, fmt: Fmt) {
     var taps by remember { mutableStateOf(0) }
     val fx = rememberFx(sky, mode, Triple(f.fetchedAt, cur.code, taps))
     Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { taps++ }) {
-        WeatherBackdrop(Modifier.matchParentSize(), sky, cur.isDay, cur.precip, fx, animate = mode == "always" || mode == "once")
+        WeatherBackdrop(Modifier.matchParentSize(), scene, fx)
         Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             WeatherIcon(cur.code, cur.isDay, 120.dp, phase = fx.phase, amp = if (mode == "off") 0f else fx.amp)
             Spacer(Modifier.width(18.dp))
