@@ -419,30 +419,32 @@ fun sunEventsIn(days: List<Day>, from: LocalDateTime): List<Pair<Boolean, LocalD
 }
 
 /**
- * Capsula di "Prossime ore", uguale in tutte le schede: ora, grafica, valore grande e due righe di dettaglio.
+ * Capsula di "Prossime ore", uguale in tutte le schede e con la stessa grafica dei giorni: fondo col colore del tempo,
+ * ora, grafica, valore grande e due righe di dettaglio. [code] null = fondo neutro (alba e tramonto).
  * Il valore ha sempre l'altezza di un numero da 18 sp, così tutte le capsule sono alte uguali.
  */
 @Composable
 fun HourPill(
     label: String, value: String, line1: String, line2: String, first: Boolean,
-    detailColor: Color, valueSize: Int = 18, graphic: @Composable () -> Unit,
+    code: Int?, valueSize: Int = 18, graphic: @Composable () -> Unit,
 ) {
     val c = LocalAppColors.current
-    val ink = if (first) c.onAccentContainer else c.ink
+    val (bg, ink) = if (code != null) dayColors(code, c.dark) else c.card2 to c.ink
     Column(
-        Modifier.width(64.dp).clip(RoundedCornerShape(32.dp))
-            .background(if (first) c.accentContainer else c.card2).padding(vertical = 12.dp),
+        Modifier.width(52.dp).clip(RoundedCornerShape(18.dp)).background(bg)
+            .border(2.dp, if (first) c.ink else Color.Transparent, RoundedCornerShape(18.dp))
+            .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, color = if (first) ink else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) { graphic() }
+        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { graphic() }
         Box(contentAlignment = Alignment.Center) {
-            Text(" ", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text(value, color = ink, fontSize = valueSize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(" ", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text(value, color = ink, fontSize = valueSize.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
         }
-        Text(line1, color = detailColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Text(line2, color = detailColor, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(line1, color = ink.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1)
+        Text(line2, color = ink, fontSize = 10.sp, maxLines = 1)
     }
 }
 
@@ -450,8 +452,8 @@ fun HourPill(
 fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
     HourPill(
         fmt.time(event.second), if (event.first) "Alba" else "Tramonto", " ", " ", false,
-        detailColor = LocalAppColors.current.inkDim, valueSize = 11,
-    ) { Icon(Icons.Filled.WbTwilight, contentDescription = null, tint = Color(0xFFF08A24), modifier = Modifier.size(32.dp)) }
+        code = null, valueSize = 10,
+    ) { Icon(Icons.Filled.WbTwilight, contentDescription = null, tint = Color(0xFFF08A24), modifier = Modifier.size(28.dp)) }
 }
 
 // ------------------------------------------------------------------ prossimi giorni

@@ -488,36 +488,29 @@ private fun iconClock(): Float {
     return t
 }
 
-/** Azzurro dei millimetri di pioggia (più scuro sul tema chiaro). */
-private val RainBlue = Color(0xFF6CB8FF)
-private val RainBlueDark = Color(0xFF1668B8)
-
 /** Pillola di Temperatura: icona del meteo, gradi e percepita. */
 @Composable
 private fun TempPill(label: String, h: Hour, temp: Double, feels: Double, first: Boolean, t: Float, fmt: Fmt) {
-    val c = LocalAppColors.current
-    val dim = if (first) c.onAccentContainer else c.inkDim
     HourPill(
-        label, fmt.temp(temp), if (feels.ok()) "percepita" else " ", if (feels.ok()) fmt.temp(feels) else " ", first,
-        detailColor = dim,
+        label, fmt.temp(temp), if (feels.ok()) fmt.temp(feels) else " ", if (feels.ok()) "percepita" else " ", first,
+        code = h.code,
     ) { HourIcon(h, t) }
 }
 
 /** Pillola della pioggia: icona del meteo, probabilità e millimetri. */
 @Composable
 private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
-    val c = LocalAppColors.current
     HourPill(
         label, if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—",
         fmt.rain(if (h.precip.ok()) h.precip else 0.0), " ", first,
-        detailColor = if (c.dark) RainBlue else RainBlueDark,
+        code = h.code,
     ) { HourIcon(h, t) }
 }
 
 @Composable
 private fun HourIcon(h: Hour, t: Float) {
     val on = AppState.settings.animations != "off"
-    WeatherIcon(h.code, h.isDay, 32.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f)
+    WeatherIcon(h.code, h.isDay, 28.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f)
 }
 
 @Composable
@@ -559,13 +552,13 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
         } ?: " "
         Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
         ) {
             itemsIndexed(hrs) { i, h ->
                 val first = i == 0
                 val label = if (first) "Ora" else fmt.hourLabel(h.time)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     when (tab) {
                         "wind" -> WindPill(label, h, first, t + i, fmt)
                         "rain" -> RainPill(label, h, first, t, fmt)
@@ -582,14 +575,13 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
 /** Pillola del vento: freccia della direzione (verso dove soffia), velocità, direzione e raffiche. */
 @Composable
 private fun WindPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
-    val c = LocalAppColors.current
     HourPill(
         label, if (h.wind.ok()) fmt.windParts(h.wind).first else "—",
         if (h.windDir.ok()) "da ${windDirText(h.windDir)}" else " ",
         if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", first,
-        detailColor = if (first) c.onAccentContainer else c.inkDim,
+        code = h.code,
     ) {
-        if (h.windDir.ok()) Canvas(Modifier.size(24.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
+        if (h.windDir.ok()) Canvas(Modifier.size(22.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
             val p = Path().apply {
                 moveTo(size.width / 2, 0f); lineTo(size.width * 0.9f, size.height); lineTo(size.width / 2, size.height * 0.72f)
                 lineTo(size.width * 0.1f, size.height); close()
