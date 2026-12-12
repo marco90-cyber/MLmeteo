@@ -356,7 +356,7 @@ fun HomeItemsScreen() {
                         })
                     }
                 }
-                if (item == HomeItem.DAYS && item.id !in s.hidden) {
+                if (item == HomeItem.HOURS && item.id !in s.hidden) {
                     Column(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp)) {
                         Text("Quanti giorni", color = c.inkDim, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
@@ -377,7 +377,7 @@ fun HomeItemsScreen() {
 private fun MiniBlock(item: HomeItem, modifier: Modifier) {
     val c = LocalAppColors.current
     val h = when (item) {
-        HomeItem.MAIN -> 46; HomeItem.DAYPARTS -> 40; HomeItem.TIMELINE -> 32; HomeItem.SOURCE -> 12; HomeItem.DAYS -> 52; HomeItem.HOURS -> 30
+        HomeItem.MAIN -> 46; HomeItem.DAYPARTS -> 40; HomeItem.TIMELINE -> 32; HomeItem.SOURCE -> 12; HomeItem.HOURS -> 64
         HomeItem.RADAR -> 36; else -> 24
     }
     Box(

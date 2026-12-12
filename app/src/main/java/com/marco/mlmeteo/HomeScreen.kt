@@ -259,7 +259,6 @@ private fun PlacePage(place: Place) {
                     HomeItem.HOURS -> HoursCard(place, f, fmt)
                     HomeItem.GRAPH -> GraphCard(f, fmt)
                     HomeItem.RAINCHART -> RainChartCard(f, fmt)
-                    HomeItem.DAYS -> DaysCard(place, f, fmt, s.daysCount)
                     HomeItem.RADAR -> RadarPreviewCard(place)
                     HomeItem.SUN -> SunCard(f, fmt)
                     else -> SmallCard(item, place, f, fmt)
@@ -493,7 +492,7 @@ private fun iconClock(): Float {
 private fun TempPill(label: String, h: Hour, temp: Double, feels: Double, first: Boolean, t: Float, fmt: Fmt) {
     HourPill(
         label, fmt.temp(temp), if (feels.ok()) fmt.temp(feels) else " ", if (feels.ok()) "percepita" else " ", first,
-        code = h.code,
+        code = h.code, isDay = h.isDay,
     ) { HourIcon(h, t) }
 }
 
@@ -503,14 +502,15 @@ private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt)
     HourPill(
         label, if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—",
         fmt.rain(if (h.precip.ok()) h.precip else 0.0), " ", first,
-        code = h.code,
+        code = h.code, isDay = h.isDay,
     ) { HourIcon(h, t) }
 }
 
 @Composable
 private fun HourIcon(h: Hour, t: Float) {
     val on = AppState.settings.animations != "off"
-    WeatherIcon(h.code, h.isDay, 28.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f)
+    WeatherIcon(h.code, h.isDay, 28.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f,
+        accent = pillAccent(dayColors(h.code, LocalAppColors.current.dark, h.isDay).second))
 }
 
 @Composable
@@ -569,6 +569,9 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
                 }
             }
         }
+        // i prossimi giorni, nello stesso riquadro
+        Box(Modifier.padding(start = 18.dp, top = 18.dp, bottom = 12.dp)) { CardTitle("Prossimi giorni") }
+        DaysCard(place, f, fmt, AppState.settings.daysCount)
     }
 }
 
@@ -579,7 +582,7 @@ private fun WindPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt)
         label, if (h.wind.ok()) fmt.windParts(h.wind).first else "—",
         if (h.windDir.ok()) "da ${windDirText(h.windDir)}" else " ",
         if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", first,
-        code = h.code,
+        code = h.code, isDay = h.isDay,
     ) {
         if (h.windDir.ok()) Canvas(Modifier.size(22.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
             val p = Path().apply {

@@ -39,10 +39,10 @@ fun iconSetName(id: Int) = IconSets.firstOrNull { it.first == id }?.second ?: "C
 fun validIconSet(id: Int) = if (IconSets.any { it.first == id }) id else 1
 
 @Composable
-fun WeatherIcon(code: Int, isDay: Boolean, size: Dp = 32.dp, set: Int = AppState.settings.iconSet, phase: Float = 0f, amp: Float = 0f) {
+fun WeatherIcon(code: Int, isDay: Boolean, size: Dp = 32.dp, set: Int = AppState.settings.iconSet, phase: Float = 0f, amp: Float = 0f, accent: Color? = null) {
     val c = LocalAppColors.current
     Canvas(Modifier.size(size)) {
-        drawWeather(skyOf(code), isDay, set, c.accent, c.ink, phase, amp)
+        drawWeather(skyOf(code), isDay, set, accent ?: c.accent, c.ink, phase, amp)
     }
 }
 

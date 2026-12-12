@@ -7,10 +7,9 @@ enum class HomeItem(val id: String, val title: String, val locked: Boolean = fal
     DAYPARTS("dayparts", "Fasce della giornata"),
     TIMELINE("timeline", "Oggi, ora per ora"),
     SOURCE("source", "Fonte dei dati", locked = true),
-    HOURS("hours", "Prossime ore"),
+    HOURS("hours", "Prossime ore e giorni"),
     GRAPH("graph", "Grafico temperatura"),
     RAINCHART("rainchart", "Grafico pioggia"),
-    DAYS("days", "Prossimi giorni"),
     TREND("trend", "Tendenza dei prossimi giorni"),
     RADAR("radar", "Radar in miniatura"),
     HUMIDITY("humidity", "Umidità", small = true),
@@ -33,7 +32,7 @@ enum class HomeItem(val id: String, val title: String, val locked: Boolean = fal
 
 /** Ordine iniziale della Home. */
 val DefaultHomeOrder: List<String> by lazy {
-    val top = listOf(HomeItem.ALERTS, HomeItem.MAIN, HomeItem.DAYPARTS, HomeItem.TIMELINE, HomeItem.HOURS, HomeItem.DAYS, HomeItem.TREND, HomeItem.SOURCE)
+    val top = listOf(HomeItem.ALERTS, HomeItem.MAIN, HomeItem.DAYPARTS, HomeItem.TIMELINE, HomeItem.HOURS, HomeItem.TREND, HomeItem.SOURCE)
     (top + HomeItem.entries.filter { it !in top }).map { it.id }
 }
 

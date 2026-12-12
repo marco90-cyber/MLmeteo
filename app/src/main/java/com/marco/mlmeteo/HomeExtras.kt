@@ -418,6 +418,9 @@ fun sunEventsIn(days: List<Day>, from: LocalDateTime): List<Pair<Boolean, LocalD
         .filter { !it.second.isBefore(start) && it.second.isBefore(end) }
 }
 
+/** Accento delle icone meteo sulle capsule con fondo scuro (testo bianco): gocce e luna restano visibili. */
+fun pillAccent(ink: Color): Color? = if (ink == Color.White) Color(0xFFA9CCFF) else null
+
 /**
  * Capsula di "Prossime ore", uguale in tutte le schede e con la stessa grafica dei giorni: fondo col colore del tempo,
  * ora, grafica, valore grande e due righe di dettaglio. [code] null = fondo neutro (alba e tramonto).
@@ -426,10 +429,10 @@ fun sunEventsIn(days: List<Day>, from: LocalDateTime): List<Pair<Boolean, LocalD
 @Composable
 fun HourPill(
     label: String, value: String, line1: String, line2: String, first: Boolean,
-    code: Int?, valueSize: Int = 18, graphic: @Composable () -> Unit,
+    code: Int?, isDay: Boolean = true, valueSize: Int = 18, graphic: @Composable () -> Unit,
 ) {
     val c = LocalAppColors.current
-    val (bg, ink) = if (code != null) dayColors(code, c.dark) else c.card2 to c.ink
+    val (bg, ink) = if (code != null) dayColors(code, c.dark, isDay) else c.card2 to c.ink
     Column(
         Modifier.width(52.dp).clip(RoundedCornerShape(18.dp)).background(bg)
             .border(2.dp, if (first) c.ink else Color.Transparent, RoundedCornerShape(18.dp))
@@ -459,7 +462,9 @@ fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
 // ------------------------------------------------------------------ prossimi giorni
 
 /** Fondo e testo della pillola di un giorno, in base al tempo previsto. */
-fun dayColors(code: Int, dark: Boolean): Pair<Color, Color> {
+fun dayColors(code: Int, dark: Boolean, isDay: Boolean = true): Pair<Color, Color> {
+    // di notte il sereno non è giallo
+    if (!isDay && skyOf(code).let { it == Sky.CLEAR || it == Sky.PARTLY }) return Color(0xFF131C42) to Color.White
     val (light, night) = when (skyOf(code)) {
         Sky.CLEAR, Sky.PARTLY -> Color(0xFFFFE9AE) to Color(0xFF5A4412)
         Sky.CLOUDY, Sky.FOG -> Color(0xFFDCE1EF) to Color(0xFF353C55)
@@ -479,7 +484,10 @@ fun DaysCard(place: Place, f: Forecast, fmt: Fmt, count: Int) {
     if (days.isEmpty()) return
     val today = f.localNow.toLocalDate()
     val hourDates = f.hours.map { it.time.toLocalDate() }.toSet()
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+    ) {
         items(days) { d ->
             val (bg, ink) = dayColors(d.code, c.dark)
             val isToday = d.date == today
@@ -493,7 +501,7 @@ fun DaysCard(place: Place, f: Forecast, fmt: Fmt, count: Int) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text("$name ${d.date.dayOfMonth}", color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                WeatherIcon(d.code, true, 28.dp)
+                WeatherIcon(d.code, true, 28.dp, accent = pillAccent(ink))
                 Text(fmt.temp(d.tMax), color = ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                 Text(fmt.temp(d.tMin), color = ink.copy(alpha = 0.85f), fontSize = 12.sp)
                 val rain = fmt.rainShort(d.precipProb, d.precipSum)
