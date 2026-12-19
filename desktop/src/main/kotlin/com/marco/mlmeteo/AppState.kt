@@ -45,6 +45,7 @@ object AppState {
         if (initDone) return
         initDone = true
         AlertsRepo.cacheDir = cache
+        AlertsRepo.logger = { Log.w(it) }
         // cartella dei file scaricati per radar e mappe dei modelli
         Icon2i.cacheDir = cache
         Wrf.cacheDir = cache

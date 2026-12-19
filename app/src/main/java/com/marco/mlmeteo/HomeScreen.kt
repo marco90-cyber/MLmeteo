@@ -1122,7 +1122,7 @@ private fun AlertsBanner(place: Place) {
     if (list.isEmpty()) {
         if (failed.isNotEmpty()) {
             // nessuna allerta mostrata, ma il controllo non è riuscito: non deve sembrare "tutto tranquillo"
-            AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = true)
+            AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = true, errors = st?.errors.orEmpty())
         } else {
             // visibile solo in modifica, per poterlo spostare
             CardBox { Text("Allerte meteo (compare solo quando ce ne sono)", color = c.inkDim, fontSize = 14.sp) }
@@ -1145,7 +1145,7 @@ private fun AlertsBanner(place: Place) {
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = fg)
     }
     if (failed.isNotEmpty()) {
-        AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = false)
+        AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = false, errors = st?.errors.orEmpty())
     }
     if (open) {
         androidx.compose.material3.AlertDialog(
@@ -1174,14 +1174,15 @@ private fun AlertsBanner(place: Place) {
 
 /** Avviso: una o più fonti di allerta non hanno risposto, quindi le allerte potrebbero non essere aggiornate. */
 @Composable
-private fun AlertsWarning(failed: List<String>, lastOkAt: Long, empty: Boolean) {
+private fun AlertsWarning(failed: List<String>, lastOkAt: Long, empty: Boolean, errors: Map<String, String> = emptyMap()) {
     val c = LocalAppColors.current
     val last = if (lastOkAt > 0) {
         val t = java.time.Instant.ofEpochMilli(lastOkAt).atZone(java.time.ZoneId.systemDefault())
         " Ultimo controllo riuscito alle " + t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + "."
     } else " Nessun controllo riuscito finora."
     val who = failed.joinToString(" e ")
-    val msg = (if (empty) "Allerte non verificate: $who non risponde." else "Allerte forse non aggiornate: $who non risponde.") + last
+    val why = failed.mapNotNull { n -> errors[n]?.let { "$n: $it" } }.joinToString("; ").let { if (it.isBlank()) "" else " ($it)" }
+    val msg = (if (empty) "Allerte non verificate: $who non risponde$why." else "Allerte forse non aggiornate: $who non risponde$why.") + last
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Warning, contentDescription = "Attenzione", tint = c.inkDim, modifier = Modifier.size(20.dp))

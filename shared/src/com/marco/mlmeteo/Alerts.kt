@@ -53,9 +53,18 @@ object AlertsRepo {
      * [failed]: fonti che non hanno risposto (le allerte mostrate possono essere vecchie);
      * [lastOkAt]: ora dell'ultimo controllo riuscito di tutte le fonti (0 = mai).
      */
-    class Status(val failed: List<String>, val checkedAt: Long, val lastOkAt: Long)
+    class Status(val failed: List<String>, val checkedAt: Long, val lastOkAt: Long, val errors: Map<String, String> = emptyMap())
 
     val status = mutableStateMapOf<String, Status>()
+
+    /** Scrive una riga nel registro quando una fonte fallisce (impostato dall'app o dalla versione Windows). */
+    @Volatile var logger: (String) -> Unit = {}
+
+    private fun describe(e: Exception): String = when (e) {
+        is java.net.SocketTimeoutException -> "timeout"
+        is java.net.UnknownHostException -> "server non raggiungibile"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+    }
 
     /**
      * Allerte ufficiali più, se si passano previsione e impostazioni, quelle calcolate dalla previsione
@@ -74,6 +83,7 @@ object AlertsRepo {
         cache[p.id]?.let { if (!force && System.currentTimeMillis() - it.at < it.ttl) return@withContext it.list }
         val out = ArrayList<Alert>()
         val failed = ArrayList<String>()
+        val errors = LinkedHashMap<String, String>()
         val sources = ArrayList<String>()
         val italy = p.cc == "it" || (p.cc.isBlank() && p.region.contains("Italia"))
         // Una fonte che non risponde non deve sembrare "nessuna allerta": si tiene l'ultimo risultato buono e si segnala l'errore.
@@ -87,6 +97,8 @@ object AlertsRepo {
                 out += r
             } catch (e: Exception) {
                 failed += name
+                errors[name] = describe(e)
+                try { logger("Allerte ${p.name}: $name non risponde (${describe(e)})") } catch (x: Exception) { }
                 lastGood[key]?.let { out += it }
             }
         }
@@ -98,7 +110,7 @@ object AlertsRepo {
         val t = System.currentTimeMillis()
         // con errori si riprova presto (2 minuti), altrimenti dopo 30
         cache[p.id] = Cached(t, if (failed.isEmpty()) 30 * 60_000 else 2 * 60_000, list)
-        status[p.id] = Status(failed, t, if (failed.isEmpty()) t else sources.mapNotNull { lastOk[it] }.minOrNull() ?: 0L)
+        status[p.id] = Status(failed, t, if (failed.isEmpty()) t else sources.mapNotNull { lastOk[it] }.minOrNull() ?: 0L, errors)
         list
     }
 
@@ -224,7 +236,7 @@ object AlertsRepo {
 
     private fun meteoAlarm(p: Place): List<Alert> {
         val slug = feeds[p.cc.ifBlank { "it" }] ?: return emptyList()
-        val xml = Net.get("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug", 20000)
+        val xml = Net.get("https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-$slug", 45000, "application/atom+xml, application/xml, text/xml, */*")
         val region = norm(p.region)
         val out = ArrayList<Alert>()
         for (entry in xml.split("<entry>").drop(1)) {

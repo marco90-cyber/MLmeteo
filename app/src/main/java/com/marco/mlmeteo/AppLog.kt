@@ -25,6 +25,7 @@ object AppLog {
         if (dir != null) return
         dir = File(ctx.applicationContext.filesDir, "log").apply { mkdirs() }
         verbose = ctx.getSharedPreferences("mllog", Context.MODE_PRIVATE).getBoolean("verbose", false)
+        AlertsRepo.logger = { w(it) }
         if (!started) {
             started = true
             val prev = Thread.getDefaultUncaughtExceptionHandler()

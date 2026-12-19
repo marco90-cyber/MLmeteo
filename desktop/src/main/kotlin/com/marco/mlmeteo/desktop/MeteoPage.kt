@@ -206,7 +206,8 @@ fun MeteoPage(width: Dp, onMenu: (() -> Unit)?) {
                     val last = if (st.lastOkAt > 0) " Ultimo controllo riuscito alle " +
                         java.time.Instant.ofEpochMilli(st.lastOkAt).atZone(java.time.ZoneId.systemDefault())
                             .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + "." else ""
-                    Text("Allerte forse non aggiornate: ${st.failed.joinToString(" e ")} non risponde.$last", color = c.inkDim, fontSize = 13.sp)
+                    val why = st.failed.mapNotNull { n -> st.errors[n]?.let { "$n: $it" } }.joinToString("; ").let { if (it.isBlank()) "" else " ($it)" }
+                    Text("Allerte forse non aggiornate: ${st.failed.joinToString(" e ")} non risponde$why.$last", color = c.inkDim, fontSize = 13.sp)
                 }
             }
             Header(place, f, fmt)

@@ -22,13 +22,13 @@ import kotlin.math.abs
 object Net {
     const val UA = "MLMeteo/1.0 (+https://github.com/marco90-cyber/MLmeteo)"
 
-    fun get(url: String, timeoutMs: Int = 15000): String {
+    fun get(url: String, timeoutMs: Int = 15000, accept: String = "application/json"): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = timeoutMs
             c.readTimeout = timeoutMs
             c.setRequestProperty("User-Agent", UA)
-            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Accept", accept)
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
