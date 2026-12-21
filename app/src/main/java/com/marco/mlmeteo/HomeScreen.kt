@@ -76,6 +76,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -472,19 +473,20 @@ private fun CardTitle(text: String) {
     Text(text, color = LocalAppColors.current.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
 }
 
-/** Orologio per le icone animate delle ore e dei giorni (secondi). 0 se le animazioni sono spente. */
+/**
+ * Orologio per le icone animate delle ore e dei giorni (secondi). 0 se le animazioni sono spente.
+ * Corre sul tempo dei fotogrammi, quindi gira in loop anche se il telefono ha ridotto o tolto le animazioni di sistema.
+ */
 @Composable
 private fun iconClock(): Float {
-    if (AppState.settings.animations == "off") return 0f
-    val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "icone")
-    val t by tr.animateFloat(
-        0f, 3600f,
-        androidx.compose.animation.core.infiniteRepeatable(
-            androidx.compose.animation.core.tween(3_600_000, easing = androidx.compose.animation.core.LinearEasing),
-        ),
-        label = "t",
-    )
-    return t
+    val on = AppState.settings.animations != "off"
+    var t by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(on) {
+        if (!on) { t = 0f; return@LaunchedEffect }
+        val t0 = withFrameNanos { it }
+        while (true) withFrameNanos { t = (it - t0) / 1e9f }
+    }
+    return if (on) t else 0f
 }
 
 /** Pillola di Temperatura: icona del meteo, gradi e percepita. */
