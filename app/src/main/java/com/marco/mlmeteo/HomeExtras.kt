@@ -155,30 +155,99 @@ fun timelineDay(f: Forecast, now: LocalDateTime = localTime(f)): Day? =
 
 private fun hourOf(t: LocalDateTime) = t.hour + t.minute / 60f
 
-/** Un solo colore per ogni tempo, uguale di giorno e di notte. */
+/** Le condizioni della barra: ognuna ha il suo colore e le ore si fondono una nell'altra. */
 private enum class BarSky(val label: String, val color: Color) {
     CLEAR("Sereno", Color(0xFFFFD763)),
-    CLOUD("Nuvole", Color(0xFFC3CAD8)),
+    FEW("Poco nuvoloso", Color(0xFF9CCBF5)),
+    CLOUD("Nuvoloso", Color(0xFFBECBDE)),
+    OVER("Coperto", Color(0xFF8492AA)),
+    FOG("Nebbia", Color(0xFFCCD1D9)),
     RAIN("Pioggia", Color(0xFF4F7FD0)),
-    STORM("Temporale", Color(0xFF7A55BE)),
-    SNOW("Neve", Color(0xFFDFF4FA)),
+    STORM("Temporale", Color(0xFF6848B0)),
+    SNOW("Neve", Color(0xFFE2F4FB)),
     UNKNOWN("Senza dati", Color(0xFF9A9A9A)),
 }
 
 private val NightStrip = Color(0xFF26306B)
 private val DayStrip = Color(0xFFFFB84D)
 
-private fun barSky(h: Hour?): BarSky = if (h == null) BarSky.UNKNOWN else when (skyOf(h.code)) {
-    Sky.CLEAR, Sky.PARTLY -> BarSky.CLEAR
-    Sky.CLOUDY, Sky.FOG -> BarSky.CLOUD
-    Sky.DRIZZLE, Sky.RAIN -> BarSky.RAIN
-    Sky.STORM -> BarSky.STORM
-    Sky.SNOW -> BarSky.SNOW
+/** La condizione principale di un'ora (per la legenda). */
+private fun barSky(h: Hour?): BarSky = if (h == null) BarSky.UNKNOWN else when (h.code) {
+    0 -> BarSky.CLEAR
+    1 -> BarSky.FEW
+    2 -> BarSky.CLOUD
+    45, 48 -> BarSky.FOG
+    else -> when (skyOf(h.code)) {
+        Sky.DRIZZLE, Sky.RAIN -> BarSky.RAIN
+        Sky.STORM -> BarSky.STORM
+        Sky.SNOW -> BarSky.SNOW
+        else -> BarSky.OVER
+    }
 }
 
-/** Colori della barra da 0 a 24: il tempo di ogni ora, sfumando da una all'altra. */
-private fun barStops(hourAt: (Int) -> Hour?): List<Pair<Float, Color>> =
-    (0..24).map { it / 24f to barSky(hourAt(it)).color }
+/** Com'è fatta un'ora: il colore e quanto pesano nuvole, pioggia, temporale e neve nella trama. */
+private class BarLook(val color: Color, val cloud: Float, val rain: Float, val storm: Float, val snow: Float)
+
+private fun precipIntensity(code: Int): Float = when (code) {
+    51 -> .3f; 53 -> .5f; 55 -> .7f; 56, 57 -> .5f
+    61 -> .45f; 63 -> .75f; 65 -> 1f; 66 -> .6f; 67 -> .9f
+    80 -> .5f; 81 -> .8f; 82 -> 1f
+    71 -> .4f; 73 -> .7f; 75 -> 1f; 77 -> .4f; 85 -> .6f; 86 -> .9f
+    95 -> .9f; 96, 99 -> 1f
+    else -> .5f
+}
+
+private fun mix(a: Color, b: Color, k: Float) = androidx.compose.ui.graphics.lerp(a, b, k.coerceIn(0f, 1f))
+
+/**
+ * Il look di un'ora dai dati reali: il codice meteo dà la condizione, la probabilità di pioggia
+ * dice quanto è sicura (ore incerte restano a metà tra nuvole e precipitazione) e il codice
+ * ne dà l'intensità (più forte = colore più scuro).
+ */
+private fun barLook(h: Hour?): BarLook {
+    if (h == null) return BarLook(BarSky.UNKNOWN.color, 0f, 0f, 0f, 0f)
+    val prob = when {
+        h.precipProb.ok() -> (h.precipProb / 100.0).toFloat().coerceIn(0f, 1f)
+        h.precip.ok() && h.precip >= 0.2 -> 0.8f
+        else -> 0.55f
+    }
+    val pw = 0.3f + 0.7f * prob
+    val over = BarSky.OVER.color
+    return when (h.code) {
+        0 -> BarLook(BarSky.CLEAR.color, 0f, 0f, 0f, 0f)
+        1 -> BarLook(BarSky.FEW.color, .25f, 0f, 0f, 0f)
+        2 -> BarLook(BarSky.CLOUD.color, .6f, 0f, 0f, 0f)
+        3 -> BarLook(over, 1f, 0f, 0f, 0f)
+        45, 48 -> BarLook(BarSky.FOG.color, .7f, 0f, 0f, 0f)
+        else -> when (skyOf(h.code)) {
+            Sky.DRIZZLE, Sky.RAIN -> {
+                val inten = precipIntensity(h.code)
+                val wet = mix(Color(0xFF87A8E2), Color(0xFF345CBE), inten)
+                BarLook(mix(over, wet, pw), 1f, pw * if (skyOf(h.code) == Sky.DRIZZLE) .6f else 1f, 0f, 0f)
+            }
+            Sky.STORM -> BarLook(mix(over, BarSky.STORM.color, pw), 1f, pw * .6f, pw, 0f)
+            Sky.SNOW -> BarLook(mix(over, BarSky.SNOW.color, pw), 1f, 0f, 0f, pw)
+            else -> BarLook(over, 1f, 0f, 0f, 0f)
+        }
+    }
+}
+
+private fun smooth01(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t * (3 - 2 * t) }
+
+/** Il look a un'ora qualsiasi (0..24): morbido tra il centro di un'ora e quello dell'altra. */
+private fun lookAt(looks: List<BarLook>, hour: Float): BarLook {
+    val f = hour - 0.5f
+    val i = kotlin.math.floor(f).toInt()
+    val k = smooth01(f - i)
+    val a = looks[i.coerceIn(0, 23)]
+    val b = looks[(i + 1).coerceIn(0, 23)]
+    fun m(x: Float, y: Float) = x + (y - x) * k
+    return BarLook(mix(a.color, b.color, k), m(a.cloud, b.cloud), m(a.rain, b.rain), m(a.storm, b.storm), m(a.snow, b.snow))
+}
+
+/** Colori della barra da 0 a 24: sfumati, senza stacchi tra un'ora e l'altra. */
+private fun barStops(looks: List<BarLook>): List<Pair<Float, Color>> =
+    (0..96).map { val hr = it / 4f; hr / 24f to lookAt(looks, hr).color }
 
 /** La striscia sotto la barra: notte blu, giorno arancio, con il passaggio ad alba e tramonto. */
 private fun lightStops(rise: Float, set: Float): List<Pair<Float, Color>> {
@@ -224,8 +293,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
     val byHour = remember(f, day.date) {
         (f.todayPast + f.hours).filter { it.time.toLocalDate() == day.date }.associateBy { it.time.hour }
     }
-    val nextMidnight = remember(f, day.date) { f.hours.firstOrNull { it.time == day.date.plusDays(1).atStartOfDay() } }
-    val hourAt: (Int) -> Hour? = { if (it >= 24) nextMidnight ?: byHour[23] else byHour[it] }
+    val looks = remember(f, day.date) { (0..23).map { barLook(byHour[it]) } }
     // meteo di adesso: quello attuale se è fresco, altrimenti quello dell'ora
     val fresh = System.currentTimeMillis() - f.fetchedAt < 3_600_000
     val nowHour = byHour[now.hour]
@@ -303,7 +371,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
             val barMid = barTop + barH / 2
             val rise = hourOf(sunrise)
             val set = hourOf(sunset)
-            val stops = barStops(hourAt)
+            val stops = barStops(looks)
             val stripTop = barTop + barH + 4.dp.toPx()
             val stripH = 12.dp.toPx()
 
@@ -311,6 +379,36 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
                 val brush = Brush.horizontalGradient(*stops.toTypedArray(), startX = x(0f), endX = x(24f))
                 val barSize = Size(x(24f) - x(0f), barH)
                 drawRoundRect(brush, Offset(x(0f), barTop), barSize, CornerRadius(barH / 2))
+                // trama leggera: nuvole, righe di pioggia, fiocchi; ancorata alle ore, così segue lo zoom
+                val bar = androidx.compose.ui.graphics.Path().apply {
+                    addRoundRect(androidx.compose.ui.geometry.RoundRect(x(0f), barTop, x(24f), barTop + barH, CornerRadius(barH / 2)))
+                }
+                androidx.compose.ui.graphics.drawscope.clipPath(bar) {
+                    for (i in 0 until 60) {
+                        val hr = i * 0.4f
+                        val px = x(hr)
+                        if (px < -20f || px > w + 20f) continue
+                        val lk = lookAt(looks, hr + 0.2f)
+                        if (lk.cloud > .15f) {
+                            drawCircle(Color.White.copy(alpha = 0.16f * lk.cloud.coerceAtMost(1f)), (6 + (i * 37) % 9).dp.toPx(), Offset(px, barTop + (8 + (i * 53) % 18).dp.toPx()))
+                        }
+                        val wet = (lk.rain + lk.storm).coerceAtMost(1f)
+                        if (wet > .15f) {
+                            val y0 = barTop + ((i * 29) % 14).dp.toPx()
+                            drawLine(Color(0xFFEBF4FF).copy(alpha = 0.55f * wet), Offset(px + 3.dp.toPx(), y0), Offset(px, y0 + 9.dp.toPx()), 1.1f.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
+                        if (lk.snow > .15f) {
+                            drawCircle(Color.White.copy(alpha = 0.9f * lk.snow.coerceAtMost(1f)), 1.6f.dp.toPx(), Offset(px, barTop + (6 + (i * 41) % 22).dp.toPx()))
+                        }
+                        if (lk.storm > .2f) {
+                            drawRect(Color(0xFF140A32).copy(alpha = 0.12f * lk.storm), Offset(px, barTop + barH * .55f), Size(7.dp.toPx(), barH * .45f))
+                        }
+                    }
+                    drawRect(
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.20f), Color.Transparent, Color.Black.copy(alpha = 0.10f)), barTop, barTop + barH),
+                        Offset(x(0f), barTop), barSize,
+                    )
+                }
                 drawRoundRect(c.outline, Offset(x(0f), barTop), barSize, CornerRadius(barH / 2), style = Stroke(1.dp.toPx()))
 
                 // striscia di luce: dove è notte e dove è giorno
@@ -333,7 +431,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
                     for (i in 0..23) {
                         val h = byHour[i] ?: continue
                         if (!h.temp.ok()) continue
-                        val back = barSky(h).color
+                        val back = barLook(h).color
                         val label = layout(fmt.temp(h.temp), style(if (back.luminance() < 0.35f) Color.White else Color(0xFF1B1A2E), 11))
                         drawText(label, topLeft = Offset(x(i.toFloat()) - label.size.width / 2f, barMid - label.size.height / 2f))
                     }
@@ -389,9 +487,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
         }
         // legenda
         val shown = (0..23).map { barSky(byHour[it]) }.toSet()
-        val keys = mutableListOf(BarSky.CLEAR, BarSky.CLOUD, BarSky.RAIN, BarSky.STORM)
-            .apply { if (BarSky.SNOW in shown) add(BarSky.SNOW); if (BarSky.UNKNOWN in shown) add(BarSky.UNKNOWN) }
-            .map { it.label to it.color }
+        val keys = BarSky.values().filter { it in shown }.map { it.label to it.color }
             .plus(listOf("Giorno" to DayStrip, "Notte" to NightStrip))
         keys.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
