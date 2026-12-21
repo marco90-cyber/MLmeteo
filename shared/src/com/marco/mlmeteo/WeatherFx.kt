@@ -38,7 +38,7 @@ class FxState {
     /** Intensità 0..1 (0 = fermo). */
     var amp by mutableFloatStateOf(0f)
     /** Secondi trascorsi, per lo sfondo. */
-    var time by mutableFloatStateOf(0f)
+    var time by mutableFloatStateOf(7.3f)
     /** Vero quando lo sfondo è un quadro fermo. */
     var still by mutableStateOf(true)
 }
@@ -71,8 +71,12 @@ private fun smooth(x: Float): Float { val t = x.coerceIn(0f, 1f); return t * t *
 fun rememberFx(sky: Sky, mode: String, trigger: Any): FxState {
     val st = remember { FxState() }
     LaunchedEffect(sky, mode, trigger) {
-        st.phase = 0f; st.amp = 0f; st.time = STILL_TIME; st.still = true
-        if (mode == "off") return@LaunchedEffect
+        if (mode == "off") { st.phase = 0f; st.amp = 0f; st.time = STILL_TIME; st.still = true; return@LaunchedEffect }
+        // un tocco (o un aggiornamento) non azzera niente: si riparte dal punto in cui si trova l'animazione,
+        // così cielo, gocce e icona non scattano
+        val time0 = st.time
+        val amp0 = st.amp
+        val phase0 = st.phase
         val period = fxPeriod(sky)
         // "una volta": circa 6 secondi, ma sempre un numero intero di cicli
         val cycles = (6f / period).roundToInt().coerceAtLeast(1)
@@ -87,7 +91,7 @@ fun rememberFx(sky: Sky, mode: String, trigger: Any): FxState {
                 st.still = false
                 // "una volta": il cielo rallenta e si ferma, senza sparire
                 val brake = total - 1.5f
-                st.time = if (mode != "once" || t < brake) t else {
+                st.time = time0 + if (mode != "once" || t < brake) t else {
                     val u = ((t - brake) / 1.5f).coerceAtMost(1f)
                     brake + 1.5f * (u - u * u / 2f)
                 }
@@ -95,12 +99,12 @@ fun rememberFx(sky: Sky, mode: String, trigger: Any): FxState {
             if (mode == "once") {
                 val prog = (t / total).coerceIn(0f, 1f)
                 // la velocità cresce e cala dolcemente: si parte e si arriva fermi
-                st.phase = cycles * smooth(prog)
-                st.amp = smooth(prog / 0.2f) * smooth((1f - prog) / 0.3f)
+                st.phase = phase0 + cycles * smooth(prog)
+                st.amp = maxOf(smooth(prog / 0.2f), amp0) * smooth((1f - prog) / 0.3f)
                 if (prog >= 1f) { st.phase = 0f; st.amp = 0f; st.still = true; break }
             } else {
-                st.phase = t / period
-                st.amp = smooth(t / 0.8f)
+                st.phase = phase0 + t / period
+                st.amp = maxOf(smooth(t / 0.8f), amp0)
             }
         }
     }
