@@ -55,6 +55,7 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
 import java.time.LocalDate
@@ -383,7 +384,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt) {
                 val bar = androidx.compose.ui.graphics.Path().apply {
                     addRoundRect(androidx.compose.ui.geometry.RoundRect(x(0f), barTop, x(24f), barTop + barH, CornerRadius(barH / 2)))
                 }
-                androidx.compose.ui.graphics.drawscope.clipPath(bar) {
+                clipPath(bar) {
                     for (i in 0 until 60) {
                         val hr = i * 0.4f
                         val px = x(hr)
