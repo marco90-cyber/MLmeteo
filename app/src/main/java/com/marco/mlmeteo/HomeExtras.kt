@@ -434,9 +434,9 @@ fun HourPill(
     val c = LocalAppColors.current
     val (bg, ink) = if (code != null) dayColors(code, c.dark, isDay) else c.card2 to c.ink
     Column(
-        Modifier.width(52.dp).clip(RoundedCornerShape(18.dp)).background(bg)
+        Modifier.width(PILL_W).clip(RoundedCornerShape(18.dp)).background(bg)
             .border(2.dp, if (first) c.ink else Color.Transparent, RoundedCornerShape(18.dp))
-            .padding(vertical = 10.dp),
+            .padding(vertical = 10.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -444,12 +444,28 @@ fun HourPill(
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { graphic() }
         Box(contentAlignment = Alignment.Center) {
             Text(" ", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-            Text(value, color = ink, fontSize = valueSize.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            FitText(value, ink, valueSize, FontWeight.ExtraBold)
         }
-        Text(line1, color = ink.copy(alpha = 0.85f), fontSize = 12.sp, maxLines = 1)
-        Text(line2, color = ink, fontSize = 10.sp, maxLines = 1)
+        FitText(line1, ink.copy(alpha = 0.85f), 12, FontWeight.Normal)
+        FitText(line2, ink, 10, FontWeight.Normal)
     }
 }
+
+/** Larghezza delle capsule di ore e giorni. */
+val PILL_W = 56.dp
+
+/** Testo su una riga che rimpicciolisce da solo se non sta nella capsula (es. "percepita", "Tramonto"). */
+@Composable
+fun FitText(text: String, color: Color, size: Int, weight: FontWeight) {
+    var sp by remember(text, size) { mutableStateOf(size.toFloat()) }
+    Text(
+        text, color = color, fontSize = sp.sp, fontWeight = weight, maxLines = 1, softWrap = false,
+        onTextLayout = { if (it.hasVisualOverflow && sp > 7f) sp -= 0.5f },
+    )
+}
+
+/** Capsula chiara: le icone si scuriscono per restare leggibili. */
+fun isLightPill(bg: Color) = bg.luminance() > 0.5f
 
 @Composable
 fun SunPill(event: Pair<Boolean, LocalDateTime>, fmt: Fmt) {
@@ -467,9 +483,10 @@ fun dayColors(code: Int, dark: Boolean, isDay: Boolean = true): Pair<Color, Colo
     if (!isDay && skyOf(code).let { it == Sky.CLEAR || it == Sky.PARTLY }) return Color(0xFF131C42) to Color.White
     val (light, night) = when (skyOf(code)) {
         Sky.CLEAR, Sky.PARTLY -> Color(0xFFFFE9AE) to Color(0xFF5A4412)
-        Sky.CLOUDY, Sky.FOG -> Color(0xFFDCE1EF) to Color(0xFF353C55)
+        Sky.CLOUDY -> Color(0xFFC6CFE4) to Color(0xFF353C55)
+        Sky.FOG -> Color(0xFFD2D6E0) to Color(0xFF353C55)
         Sky.DRIZZLE, Sky.RAIN -> Color(0xFF1F4391) to Color(0xFF1F4391)
-        Sky.SNOW -> Color(0xFFD6F2F8) to Color(0xFF1F4B58)
+        Sky.SNOW -> Color(0xFFC3E6F0) to Color(0xFF1F4B58)
         Sky.STORM -> Color(0xFF4B3585) to Color(0xFF4B3585)
     }
     val bg = if (dark) night else light
@@ -493,7 +510,7 @@ fun DaysCard(place: Place, f: Forecast, fmt: Fmt, count: Int) {
             val isToday = d.date == today
             val name = if (isToday) "Oggi" else d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() }.trimEnd('.')
             Column(
-                Modifier.width(52.dp).clip(RoundedCornerShape(18.dp)).background(bg)
+                Modifier.width(PILL_W).clip(RoundedCornerShape(18.dp)).background(bg)
                     .border(2.dp, if (isToday) c.ink else Color.Transparent, RoundedCornerShape(18.dp))
                     .clickable(enabled = d.date in hourDates) { openHourly(place, d.date, list = true) }
                     .padding(vertical = 10.dp),
@@ -501,7 +518,7 @@ fun DaysCard(place: Place, f: Forecast, fmt: Fmt, count: Int) {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text("$name ${d.date.dayOfMonth}", color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                WeatherIcon(d.code, true, 28.dp, accent = pillAccent(ink))
+                WeatherIcon(d.code, true, 28.dp, accent = pillAccent(ink), onLight = isLightPill(bg))
                 Text(fmt.temp(d.tMax), color = ink, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                 Text(fmt.temp(d.tMin), color = ink.copy(alpha = 0.85f), fontSize = 12.sp)
                 val rain = fmt.rainShort(d.precipProb, d.precipSum)

@@ -39,10 +39,10 @@ fun iconSetName(id: Int) = IconSets.firstOrNull { it.first == id }?.second ?: "C
 fun validIconSet(id: Int) = if (IconSets.any { it.first == id }) id else 1
 
 @Composable
-fun WeatherIcon(code: Int, isDay: Boolean, size: Dp = 32.dp, set: Int = AppState.settings.iconSet, phase: Float = 0f, amp: Float = 0f, accent: Color? = null) {
+fun WeatherIcon(code: Int, isDay: Boolean, size: Dp = 32.dp, set: Int = AppState.settings.iconSet, phase: Float = 0f, amp: Float = 0f, accent: Color? = null, onLight: Boolean = false) {
     val c = LocalAppColors.current
     Canvas(Modifier.size(size)) {
-        drawWeather(skyOf(code), isDay, set, accent ?: c.accent, c.ink, phase, amp)
+        drawWeather(skyOf(code), isDay, set, accent ?: c.accent, c.ink, phase, amp, onLight)
     }
 }
 
@@ -51,10 +51,24 @@ private class Pal(
     val accent: Color,
     val ink: Color,
     val k: Float,
+    /** Icona su una capsula chiara: nuvole, neve e sole si scuriscono, così non si perdono sul fondo. */
+    val onLight: Boolean = false,
 ) {
+    private fun adj(kind: String, col: Color): Color {
+        if (!onLight || col.alpha < 0.01f) return col
+        return when (kind) {
+            "cloud" -> androidx.compose.ui.graphics.lerp(col, Color(0xFF5B6B80), 0.62f)
+            "snow" -> androidx.compose.ui.graphics.lerp(col, Color(0xFF3F8FC4), 0.78f)
+            "sun" -> androidx.compose.ui.graphics.lerp(col, Color(0xFFF08C00), 0.55f)
+            else -> col
+        }
+    }
+
     val stroke get() = Stroke(width = 2.6f * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-    fun color(kind: String): Color = when (set) {
+    fun color(kind: String): Color = adj(kind, rawColor(kind))
+
+    private fun rawColor(kind: String): Color = when (set) {
         6 -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFC531); "moon" -> Color(0xFFF4D77A); "drop" -> Color(0xFF3D8BFF)
             "snow" -> Color(0xFFFFFFFF); "dark" -> Color(0xFF8C99A6); else -> Color(0xFFFFFFFF)
@@ -96,14 +110,23 @@ private class Pal(
     }
 
     /** Colore della parte bassa (Due toni), del bordo (Vivaci) o dell'ombra (Pastello). */
-    fun second(kind: String): Color = when (set) {
+    fun second(kind: String): Color = adj(kind, rawSecond(kind))
+
+    private fun rawSecond(kind: String): Color = when (set) {
         6 -> if (kind == "dark") Color(0xFF5F6B78) else Color(0xFFA9B6C3)
         7 -> if (kind == "dark") Color(0xFF8E98A8) else Color(0xFFC9D3E3)
         11 -> if (kind == "dark") Color(0xFF5E6B7C) else Color(0xFFAEBBCB)
         else -> Color.Transparent
     }
 
-    fun brush(kind: String, top: Float, bottom: Float): Brush? = when (set) {
+    fun brush(kind: String, top: Float, bottom: Float): Brush? =
+        if (onLight && kind == "cloud" && (set == 4 || set == 9)) {
+            Brush.linearGradient(listOf(Color(0xFFA9B8CA), Color(0xFF66788E)), Offset(0f, top), Offset(0f, bottom))
+        } else if (onLight && kind == "sun" && set == 4) {
+            Brush.linearGradient(listOf(Color(0xFFFFC94D), Color(0xFFF08000)), Offset(0f, top), Offset(0f, bottom))
+        } else rawBrush(kind, top, bottom)
+
+    private fun rawBrush(kind: String, top: Float, bottom: Float): Brush? = when (set) {
         4 -> when (kind) {
             "sun" -> Brush.linearGradient(listOf(Color(0xFFFFE38A), Color(0xFFFF9A1F)), Offset(0f, top), Offset(0f, bottom))
             "moon" -> Brush.linearGradient(listOf(Color(0xFFFFF4C2), Color(0xFFE0B84A)), Offset(0f, top), Offset(0f, bottom))
@@ -197,9 +220,9 @@ private fun frac(x: Float) = x - kotlin.math.floor(x)
  * con amp = 0 l'icona è ferma (identica a quella statica), con amp = 1 è animata del tutto.
  * Ogni movimento è moltiplicato per [amp], così l'animazione parte e torna ferma senza scatti.
  */
-fun DrawScope.drawWeather(sky: Sky, isDay: Boolean, set: Int, accent: Color, ink: Color, phase: Float = 0f, amp: Float = 0f) {
+fun DrawScope.drawWeather(sky: Sky, isDay: Boolean, set: Int, accent: Color, ink: Color, phase: Float = 0f, amp: Float = 0f, onLight: Boolean = false) {
     val k = size.minDimension / 48f
-    val p = Pal(set, accent, ink, k)
+    val p = Pal(set, accent, ink, k, onLight)
     val tw = (2 * Math.PI * phase).toFloat()
     val sway = amp * kotlin.math.sin(tw)
     val still = 1f - amp

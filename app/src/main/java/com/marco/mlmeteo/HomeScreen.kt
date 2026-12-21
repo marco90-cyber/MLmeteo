@@ -509,8 +509,9 @@ private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt)
 @Composable
 private fun HourIcon(h: Hour, t: Float) {
     val on = AppState.settings.animations != "off"
+    val (bg, ink) = dayColors(h.code, LocalAppColors.current.dark, h.isDay)
     WeatherIcon(h.code, h.isDay, 28.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f,
-        accent = pillAccent(dayColors(h.code, LocalAppColors.current.dark, h.isDay).second))
+        accent = pillAccent(ink), onLight = isLightPill(bg))
 }
 
 @Composable
