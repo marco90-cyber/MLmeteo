@@ -186,13 +186,13 @@ private fun barSky(h: Hour?): BarSky = if (h == null) BarSky.UNKNOWN else when (
 }
 
 /** Un gradino: la condizione e le ore di fila in cui c'è. */
-private class Step(val sky: BarSky, val spans: List<IntRange>)
+private class SkyStep(val sky: BarSky, val spans: List<IntRange>)
 
 /**
  * Un gradino per ogni condizione del giorno, dai dati orari. L'ordine segue il momento del tratto
  * più lungo di ciascuna, così scendendo si va avanti nella giornata, a scala.
  */
-private fun barSteps(byHour: Map<Int, Hour>): List<Step> {
+private fun barSteps(byHour: Map<Int, Hour>): List<SkyStep> {
     val skies = (0..23).map { barSky(byHour[it]) }
     val runs = mutableListOf<Pair<BarSky, IntRange>>()
     var from = 0
@@ -203,7 +203,7 @@ private fun barSteps(byHour: Map<Int, Hour>): List<Step> {
         }
     }
     return runs.groupBy({ it.first }, { it.second })
-        .map { (sky, spans) -> Step(sky, spans) }
+        .map { (sky, spans) -> SkyStep(sky, spans) }
         .sortedBy { step -> step.spans.maxByOrNull { it.last - it.first }!!.let { it.first + it.last } }
 }
 
