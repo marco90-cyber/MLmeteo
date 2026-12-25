@@ -615,7 +615,7 @@ fun RadarScreen() {
                                 model == "gfs" -> "Previsione GFS HD (0,25°)"
                                 model == "iconeu" -> "Previsione ICON-EU (6,5 km)"
                                 model == "icond2" -> "Previsione ICON-D2 (2,2 km)"
-                                model == "ecmwf" -> "Previsione ECMWF HD (0,25°)"
+                                model == "ecmwf" -> "Previsione ECMWF HD (0,1°)"
                                 isIcon2i -> "Previsione ICON-2I (2,2 km)"
                                 else -> "Previsione " + (MapModels.firstOrNull { it.first == model }?.second ?: "")
                             },

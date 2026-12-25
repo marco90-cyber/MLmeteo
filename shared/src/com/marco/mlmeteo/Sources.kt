@@ -19,7 +19,7 @@ object Sources {
     val consensus = Source("consensus", "Multimodello", "Multimodello", "Media pesata dei modelli migliori", SourceKind.CONSENSUS)
 
     val free = listOf(
-        Source("ecmwf", "ECMWF (Centro Europeo)", "ECMWF", "Mondo · IFS 0,25°", SourceKind.OPEN_METEO, "ecmwf_ifs025"),
+        Source("ecmwf", "ECMWF (Centro Europeo)", "ECMWF", "Mondo · IFS 9 km", SourceKind.OPEN_METEO, "ecmwf_ifs"),
         Source("ecmwf_aifs", "ECMWF AIFS (IA)", "ECMWF AIFS", "Mondo · modello con intelligenza artificiale", SourceKind.OPEN_METEO, "ecmwf_aifs025_single"),
         Source("icon", "DWD ICON (Germania)", "ICON", "Mondo · più preciso in Europa", SourceKind.OPEN_METEO, "icon_seamless"),
         Source("arpae", "ItaliaMeteo ARPAE (Italia)", "ARPAE", "Italia · 2 km", SourceKind.OPEN_METEO, "italia_meteo_arpae_icon_2i"),

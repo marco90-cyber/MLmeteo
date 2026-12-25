@@ -296,10 +296,10 @@ class Dwd(private val model: String) {
 object IconEu { val m = Dwd("icon-eu") }
 object IconD2 { val m = Dwd("icon-d2") }
 
-// ------------------------------------------------------------------ ECMWF (dati aperti, 0,25°)
+// ------------------------------------------------------------------ ECMWF (dati aperti, 0,1°)
 
 /**
- * ECMWF IFS, dati aperti a 0,25° (data.ecmwf.int). Corse delle 00 e 12 UTC, ogni 3 ore
+ * ECMWF IFS, dati aperti a 0,1° (data.ecmwf.int). Corse delle 00 e 12 UTC, ogni 3 ore
  * fino a 144 ore. Per ogni passo c'è un indice JSON con la posizione di ogni campo nel file:
  * l'app scarica solo i campi che servono (richieste HTTP Range).
  */
@@ -327,16 +327,20 @@ object Ecmwf {
         else -> throw IOException("Strato non disponibile con ECMWF")
     }
 
-    private fun base(run: ZonedDateTime, step: Int): String {
+    /** A 0,1° i campi di superficie ("sfc") e quelli in quota ("pl") stanno in file separati. */
+    private fun base(run: ZonedDateTime, step: Int, v: String): String {
+        val kind = if (v.contains('@')) "pl" else "sfc"
         val d = run.format(DateTimeFormatter.ofPattern("yyyyMMdd"))
         val h = run.format(DateTimeFormatter.ofPattern("HH"))
-        return "https://data.ecmwf.int/forecasts/$d/${h}z/ifs/0p25/oper/$d${h}0000-${step}h-oper-fc"
+        return "https://data.ecmwf.int/forecasts/$d/${h}z/ifs/0p1/oper/$d${h}0000-${step}h-oper-fc-$kind"
     }
+
+    private val decodeLock = Any()
 
     private val indexCache = HashMap<String, List<String>>()
 
-    private fun index(run: ZonedDateTime, step: Int): List<String>? {
-        val u = base(run, step) + ".index"
+    private fun index(run: ZonedDateTime, step: Int, v: String): List<String>? {
+        val u = base(run, step, v) + ".index"
         synchronized(indexCache) { indexCache[u]?.let { return it } }
         val txt = httpGet(u)?.toString(Charsets.UTF_8) ?: return null
         val lines = txt.lines().filter { it.isNotBlank() }
@@ -349,26 +353,28 @@ object Ecmwf {
 
     private fun field(run: ZonedDateTime, step: Int, v: String): Grib.Field? {
         val (param, lev) = if (v.contains('@')) v.split('@').let { it[0] to it[1] } else v to null
-        val name = cacheKey(base(run, step) + v) + ".grib"
+        val name = cacheKey(base(run, step, v) + v) + ".grib"
         val f = File(cacheDir, "ecmwf/$name")
         val bytes = cachedGrib(f) {
-            val idx = index(run, step) ?: return null
+            val idx = index(run, step, v) ?: return null
             val line = idx.firstOrNull { l ->
                 jsonStr(l, "param") == param && (if (lev == null) jsonStr(l, "levtype") == "sfc" else jsonStr(l, "levelist") == lev)
             } ?: return null
             val off = jsonNum(line, "_offset") ?: return null
             val len = jsonNum(line, "_length") ?: return null
-            httpGet(base(run, step) + ".grib2", off to len)
+            httpGet(base(run, step, v) + ".grib2", off to len)
         } ?: return null
-        val full = try { Grib.decode(Grib.first(bytes)) } catch (e: Exception) { return null }
-        return Grib.crop(full, CROP_S, CROP_N, CROP_W, CROP_E)
+        // il campo intero è di 6,5 milioni di punti: uno alla volta, per non finire la memoria
+        return synchronized(decodeLock) {
+            try { Grib.crop(Grib.decode(Grib.first(bytes)), CROP_S, CROP_N, CROP_W, CROP_E) } catch (e: Exception) { null }
+        }
     }
 
     suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData = coroutineScope {
         val sp = spec(layer)
         val now = ZonedDateTime.now(ZoneOffset.UTC)
-        // corse 00 e 12 UTC, complete circa 8 ore dopo
-        var cand = now.minusHours(8).withMinute(0).withSecond(0).withNano(0)
+        // corse 00 e 12 UTC; i file a 0,1° sono completi circa 10 ore dopo
+        var cand = now.minusHours(10).withMinute(0).withSecond(0).withNano(0)
         cand = cand.withHour(cand.hour / 12 * 12)
         var lastError: Exception? = null
         repeat(3) {
@@ -381,7 +387,7 @@ object Ecmwf {
                 var s = first
                 while (s <= (first + hours).coerceAtMost(144)) { steps += s; s += 3 }
                 if (steps.size < 2) steps += first + 3
-                withContext(Dispatchers.IO) { index(run, steps.last()) } ?: throw IOException("Corsa non ancora disponibile")
+                withContext(Dispatchers.IO) { index(run, steps.last(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
                 val need = (if (sp.accumulated && first > 0) listOf(first - 3) + steps else steps).distinct()
                 val total = need.size * sp.vars.size
                 var done = 0
@@ -402,7 +408,7 @@ object Ecmwf {
                 }
                 if (ok.isEmpty()) throw IOException("Dati ECMWF non disponibili")
                 withContext(Dispatchers.IO) {
-                    val keep = sp.vars.flatMap { v -> need.map { st -> (base(run, st) + v).hashCode().toLong().and(0xffffffffL).toString(16) + ".grib" } }.toSet()
+                    val keep = sp.vars.flatMap { v -> need.map { st -> (base(run, st, v) + v).hashCode().toLong().and(0xffffffffL).toString(16) + ".grib" } }.toSet()
                     File(cacheDir, "ecmwf").listFiles()?.forEach { if (it.name !in keep) it.delete() }
                 }
                 val g0 = out["0/${ok.first()}"]!!
