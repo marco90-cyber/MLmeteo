@@ -15,7 +15,11 @@ def get(url, rng=None, data=None):
 
 def check(name, fn):
     try: out.append("OK  %s: %s" % (name, fn()))
-    except Exception as e: out.append("NO  %s: %s" % (name, str(e)[:120]))
+    except Exception as e:
+        extra = ""
+        if hasattr(e, "read"):
+            extra = " | %s | %s" % (e.url, e.read()[:150].decode("utf-8", "replace").replace("\n", " "))
+        out.append("NO  %s: %s%s" % (name, str(e)[:120], extra))
 
 def openmeteo(model):
     u = ("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&forecast_days=3&timezone=auto"
@@ -100,6 +104,17 @@ def dpc():
 
 check("radar Protezione Civile", dpc)
 check("RainViewer", lambda: "%d immagini" % len(json.loads(get("https://api.rainviewer.com/public/weather-maps.json"))["radar"]["past"]))
+
+def ls_dwd(model):
+    r = run_at(6, 3)
+    html = get("https://opendata.dwd.de/weather/nwp/%s/grib/%02d/tot_prec/" % (model, r.hour)).decode()
+    f = re.findall(r'href="([^"]+bz2)"', html)
+    return "%d file, es. %s" % (len(f), " ".join([x for x in f if "_006_" in x][:3] or f[-2:]))
+
+check("elenco ICON-EU", lambda: ls_dwd("icon-eu"))
+check("elenco ICON-D2", lambda: ls_dwd("icon-d2"))
+check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
+check("kma gdps", lambda: openmeteo("kma_gdps"))
 
 text = "\n".join(out)
 print(text)
