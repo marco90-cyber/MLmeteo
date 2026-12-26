@@ -119,14 +119,21 @@ check("kma gdps", lambda: openmeteo("kma_gdps"))
 def walk():
     base = "https://opendata.dwd.de/weather/nwp/v1/m/"
     ls = lambda u: [x for x in re.findall(r'href="([^"?]+)"', get(u).decode()) if x != "../"]
-    for start in ("icon-eu/p/TOT_PREC/", "icon-d2/p/TOT_PREC/", "icon-eu/p/T/", "icon-d2/p/T_2M/"):
-        path = start
-        for _ in range(8):
-            items = ls(base + path)
-            print("LS %s -> %s (%d)" % (path, " ".join(items[:6] + ["..."] + items[-3:]), len(items)))
-            d = [x for x in items if x.endswith("/")]
-            if not d: break
-            path += "lvt1/" if "lvt1/" in d else d[-1]
+    for m in ("icon-eu", "icon-d2"):
+        for v in ("TOT_PREC", "T_2M"):
+            d = base + "%s/p/%s/r/" % (m, v)
+            d += ls(d)[-3] + "s/"
+            b = get(d + "PT006H00M.grib2")
+            pos, info = 16, []
+            while b[pos:pos+4] != b"7777":
+                n, k = int.from_bytes(b[pos:pos+4], "big"), b[pos+4]
+                q = lambda a, l: int.from_bytes(b[pos+a-1:pos+a-1+l], "big")
+                if k == 3: info.append("griglia tmpl %d punti %d ni %d nj %d la1 %d lo1 %d di %d" % (q(13,2), q(7,4), q(31,4), q(35,4), q(47,4), q(51,4), q(64,4)))
+                if k == 5: info.append("packing %d" % q(10,2))
+                pos += n
+            print("LS %s %s %d byte %s" % (m, v, len(b), "; ".join(info)))
+        print("LS %s T livelli p: %s" % (m, " ".join(ls(base + m + "/p/T/lvt1/100/lv1/"))))
+        print("LS %s vars: %s" % (m, " ".join(x[:-1] for x in ls(base + m + "/p/"))))
 
 check("esplora DWD", walk)
 
