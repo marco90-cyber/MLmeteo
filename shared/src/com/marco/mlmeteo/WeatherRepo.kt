@@ -387,7 +387,7 @@ object WeatherRepo {
     /** Temperatura e cielo attuali di ogni fonte, per la pagina "Fonte dati". */
     suspend fun compareAll(place: Place): Map<String, Pair<Double, Int>?> = coroutineScope {
         if (FakeWeather.isFake(place)) return@coroutineScope emptyMap<String, Pair<Double, Int>?>()
-        Sources.free.map { s ->
+        Sources.free.filter { Sources.covers(it.id, place.lat, place.lon) }.map { s ->
             async(Dispatchers.IO) {
                 s.id to try {
                     val f = if (s.kind == SourceKind.METNO) metno(place) else openMeteo(place, s.model, s.short, days = 1).forecast

@@ -92,6 +92,21 @@ object Grib {
         return Packed(raw, r, 2.0.pow(e), 10.0.pow(-d), br.pos)
     }
 
+    /** Valori nell'ordine del file, per qualunque griglia (anche quella a triangoli del DWD). */
+    fun values(b: ByteArray): FloatArray {
+        val sec = sections(b)
+        val (p3, _) = sec[3] ?: throw IOException("GRIB senza griglia")
+        val n = uint(b, p3 + 6, 4).toInt()
+        val packed = unpack(b, sec)
+        val bitmap = sec[6]?.let { (p6, _) ->
+            if ((b[p6 + 5].toInt() and 0xFF) != 0) null else Bits(b, (p6 + 6).toLong() * 8)
+        }
+        var k = 0
+        return FloatArray(n) {
+            if ((bitmap != null && bitmap.read(1) != 1L) || k >= packed.size) Float.NaN else packed.value(k++)
+        }
+    }
+
     /** Primo messaggio GRIB contenuto in [bytes]. */
     fun first(bytes: ByteArray): ByteArray {
         if (bytes.size < 16) throw IOException("GRIB vuoto")

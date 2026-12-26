@@ -7,7 +7,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.File
 import java.io.IOException
 import java.time.Duration
@@ -148,14 +147,26 @@ private class Spec(
 // ------------------------------------------------------------------ DWD: ICON-EU e ICON-D2
 
 /**
- * Modelli del servizio meteo tedesco (opendata.dwd.de), su griglia regolare.
+ * Modelli del servizio meteo tedesco (opendata.dwd.de, percorso "v1").
+ * I file sono sulla griglia a triangoli originale del modello: le posizioni dei punti stanno
+ * in CLAT e CLON, e i valori vengono riportati su una griglia regolare.
  * ICON-EU: 6,5 km su tutta Europa, ora per ora fino a 78 ore (poi ogni 3).
  * ICON-D2: 2,2 km su Germania, Alpi e Nord Italia (fino a circa 43° N), 48 ore.
- * File GRIB2 compressi bzip2; ICON-EU usa la compressione CCSDS.
  */
 class Dwd(private val model: String) {
     private val eu = model == "icon-eu"
     lateinit var cacheDir: File
+
+    // griglia regolare di destinazione
+    private val south = if (eu) CROP_S else 43.2
+    private val west = CROP_W
+    private val cell = if (eu) 0.0625 else 0.025
+    private val ni = (((if (eu) CROP_E else 20.0) - west) / cell).toInt() + 1
+    private val nj = (((if (eu) CROP_N else 50.0) - south) / cell).toInt() + 1
+
+    /** Per ogni nodo della griglia regolare, il punto del modello più vicino (-1 se fuori dal modello). */
+    private var nearest: IntArray? = null
+    private val nearestLock = Any()
 
     val layers: List<MapLayer> = buildList {
         addAll(listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD,
@@ -190,29 +201,53 @@ class Dwd(private val model: String) {
     }
 
     private fun url(run: ZonedDateTime, step: Int, v: String): String {
-        val r = run.format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
-        val hh = run.format(DateTimeFormatter.ofPattern("HH"))
-        val s = String.format("%03d", step)
-        return if (v.contains('@')) {
-            val (name, lev) = v.split('@')
-            if (eu) "https://opendata.dwd.de/weather/nwp/icon-eu/grib/$hh/$name/icon-eu_europe_regular-lat-lon_pressure-level_${r}_${s}_${lev}_${name.uppercase()}.grib2.bz2"
-            else "https://opendata.dwd.de/weather/nwp/icon-d2/grib/$hh/$name/icon-d2_germany_regular-lat-lon_pressure-level_${r}_${s}_${lev}_$name.grib2.bz2"
-        } else if (eu) "https://opendata.dwd.de/weather/nwp/icon-eu/grib/$hh/$v/icon-eu_europe_regular-lat-lon_single-level_${r}_${s}_${v.uppercase()}.grib2.bz2"
-        else "https://opendata.dwd.de/weather/nwp/icon-d2/grib/$hh/$v/icon-d2_germany_regular-lat-lon_single-level_${r}_${s}_2d_$v.grib2.bz2"
+        val r = run.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH"))
+        val dir = if (v.contains('@')) v.split('@').let { (name, lev) -> "${name.uppercase()}/lvt1/100/lv1/${lev.toInt() * 100}" }
+            else v.uppercase()
+        return "https://opendata.dwd.de/weather/nwp/v1/m/$model/p/$dir/r/$r%3A00/s/PT${String.format("%03d", step)}H00M.grib2"
     }
 
     private fun key(u: String) = cacheKey(u) + ".grib"
 
-    /** Scarica (o legge dalla cache) e decodifica il campo, ritagliato sull'area dell'Italia. */
-    private fun field(run: ZonedDateTime, step: Int, v: String): Grib.Field? {
+    /** Scarica (o legge dalla cache) il campo: un valore per ogni punto del modello. */
+    private fun points(run: ZonedDateTime, step: Int, v: String): FloatArray? {
         val u = url(run, step, v)
-        val f = File(cacheDir, "$model/" + key(u))
-        val bytes = cachedGrib(f) {
-            httpGet(u)?.let { bz -> try { BZip2CompressorInputStream(bz.inputStream()).use { it.readBytes() } } catch (e: Exception) { null } }
-        } ?: return null
-        val full = try { Grib.decode(Grib.first(bytes)) } catch (e: Exception) { return null }
-        return if (eu) Grib.crop(full, CROP_S, CROP_N, CROP_W, CROP_E)
-        else Grib.crop(full, full.south, minOf(full.south + full.dlat * (full.nj - 1), 50.0), maxOf(full.west, 2.0), full.west + full.dlon * (full.ni - 1))
+        val bytes = cachedGrib(File(cacheDir, "$model/" + key(u))) { httpGet(u) } ?: return null
+        return try { Grib.values(Grib.first(bytes)) } catch (e: Exception) { null }
+    }
+
+    private fun nearestFor(run: ZonedDateTime): IntArray? = synchronized(nearestLock) {
+        nearest?.let { return it }
+        val lats = points(run, 0, "clat") ?: return null
+        val lons = points(run, 0, "clon") ?: return null
+        val out = IntArray(ni * nj) { -1 }
+        val best = FloatArray(ni * nj) { 2.6f } // distanza massima: 1,6 celle (al quadrato)
+        val kx = kotlin.math.cos(Math.toRadians(south + nj * cell / 2)).toFloat()
+        for (p in 0 until minOf(lats.size, lons.size)) {
+            val fx = ((lons[p] - west) / cell).toFloat()
+            val fy = ((lats[p] - south) / cell).toFloat()
+            if (fx < -3 || fy < -3 || fx > ni + 2 || fy > nj + 2) continue
+            val cx = Math.round(fx)
+            val cy = Math.round(fy)
+            for (y in maxOf(cy - 2, 0)..minOf(cy + 2, nj - 1)) {
+                for (x in maxOf(cx - 2, 0)..minOf(cx + 2, ni - 1)) {
+                    val dx = (x - fx) * kx
+                    val dy = y - fy
+                    val dist = dx * dx + dy * dy
+                    val i = y * ni + x
+                    if (dist < best[i]) { best[i] = dist; out[i] = p }
+                }
+            }
+        }
+        out.also { nearest = it }
+    }
+
+    /** Il campo riportato sulla griglia regolare. */
+    private fun field(run: ZonedDateTime, step: Int, v: String): Grib.Field? {
+        val values = points(run, step, v) ?: return null
+        val map = nearestFor(run) ?: return null
+        val out = FloatArray(ni * nj) { val p = map[it]; if (p >= 0 && p < values.size) values[p] else Float.NaN }
+        return Grib.Field(ni, nj, south, west, cell, cell, out)
     }
 
     suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData = coroutineScope {

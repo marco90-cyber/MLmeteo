@@ -31,10 +31,13 @@ object Sources {
         Source("dmi", "DMI (Danimarca)", "DMI", "Europa · con ECMWF altrove", SourceKind.OPEN_METEO, "dmi_seamless"),
         Source("metno", "MET Norway (YR.no)", "YR.no", "Mondo · servizio meteo norvegese", SourceKind.METNO),
         Source("jma", "JMA (Giappone)", "JMA", "Mondo", SourceKind.OPEN_METEO, "jma_seamless"),
-        Source("kma", "KMA (Corea)", "KMA", "Mondo", SourceKind.OPEN_METEO, "kma_seamless"),
         Source("cma", "CMA (Cina)", "CMA", "Mondo", SourceKind.OPEN_METEO, "cma_grapes_global"),
         Source("gem", "GEM (Canada)", "GEM", "Mondo", SourceKind.OPEN_METEO, "gem_seamless"),
     )
+
+    /** Alcune fonti coprono solo una zona: MeteoSwiss non ha dati fuori dall'arco alpino. */
+    fun covers(id: String, lat: Double, lon: Double): Boolean =
+        id != "meteoswiss" || (lat in 43.0..50.0 && lon in 1.0..17.0)
 
     /** Fonti che richiedono una chiave personale (si attivano inserendo la chiave nelle impostazioni). */
     val keyed = listOf(

@@ -58,15 +58,17 @@ def run_at(delay, every):
     t = NOW - dt.timedelta(hours=delay)
     return t.replace(hour=t.hour // every * every, minute=0, second=0, microsecond=0)
 
-def dwd(model, area, name):
+def dwd(model):
     r = run_at(6, 3)
-    u = ("https://opendata.dwd.de/weather/nwp/%s/grib/%02d/tot_prec/%s_%s_regular-lat-lon_single-level_%s_006_%s.grib2.bz2"
-         % (model, r.hour, model, area, r.strftime("%Y%m%d%H"), name))
-    if get(u, (0, 2)) != b"BZh": raise Exception("file non valido")
+    for v in ("TOT_PREC", "CLAT", "CLON"):
+        u = "https://opendata.dwd.de/weather/nwp/v1/m/%s/p/%s/r/%s%%3A00/s/PT%03dH00M.grib2" % (model, v, r.strftime("%Y-%m-%dT%H"), 6 if v == "TOT_PREC" else 0)
+        if get(u, (0, 3)) != b"GRIB": raise Exception("file non valido " + v)
+    u = "https://opendata.dwd.de/weather/nwp/v1/m/%s/p/T/lvt1/100/lv1/85000/r/%s%%3A00/s/PT006H00M.grib2" % (model, r.strftime("%Y-%m-%dT%H"))
+    if get(u, (0, 3)) != b"GRIB": raise Exception("file non valido T850")
     return "corsa " + r.strftime("%d/%m %H")
 
-check("mappa ICON-EU", lambda: dwd("icon-eu", "europe", "TOT_PREC"))
-check("mappa ICON-D2", lambda: dwd("icon-d2", "germany", "2d_tot_prec"))
+check("mappa ICON-EU", lambda: dwd("icon-eu"))
+check("mappa ICON-D2", lambda: dwd("icon-d2"))
 
 def ecmwf():
     r = run_at(10, 12)
@@ -115,31 +117,6 @@ check("elenco ICON-EU", lambda: ls_dwd("icon-eu"))
 check("elenco ICON-D2", lambda: ls_dwd("icon-d2"))
 check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
 check("kma gdps", lambda: openmeteo("kma_gdps"))
-
-def walk():
-    base = "https://opendata.dwd.de/weather/nwp/v1/m/"
-    ls = lambda u: [x for x in re.findall(r'href="([^"?]+)"', get(u).decode()) if x != "../"]
-    for m in ("icon-eu", "icon-d2"):
-        for v in ("CLAT", "CLON"):
-            path = m + "/p/%s/" % v
-            for _ in range(3):
-                items = ls(base + path)
-                print("LS %s -> %s (%d)" % (path, " ".join(items[-4:]), len(items)))
-                if not items[-1].endswith("/"): break
-                path += items[-1]
-            b = get(base + path + ls(base + path)[0])
-            pos, info = 16, []
-            while b[pos:pos+4] != b"7777":
-                n, k = int.from_bytes(b[pos:pos+4], "big"), b[pos+4]
-                q = lambda a, l: int.from_bytes(b[pos+a-1:pos+a-1+l], "big")
-                if k == 5:
-                    import struct
-                    info.append("n %d tmpl %d R %f E %d D %d bit %d" % (q(6,4), q(10,2), struct.unpack(">f", b[pos+11:pos+15])[0], q(16,2), q(18,2), b[pos+19]))
-                if k == 6: info.append("bitmap %d" % b[pos+5])
-                pos += n
-            print("LS %s %s %d byte %s" % (m, v, len(b), "; ".join(info)))
-
-check("esplora DWD", walk)
 
 text = "\n".join(out)
 print(text)

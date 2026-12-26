@@ -289,7 +289,7 @@ private fun LookSettings() {
 private fun SourceSettings() {
     val c = LocalAppColors.current
     val s = AppState.settings
-    (listOf(Sources.consensus) + Sources.free).forEach { src ->
+    (listOf(Sources.consensus) + Sources.free.filter { f -> AppState.places.isEmpty() || AppState.places.any { Sources.covers(f.id, it.lat, it.lon) } }).forEach { src ->
         Row(
             Modifier.fillMaxWidth().uiCard().clickable { AppState.update { it.copy(sourceId = src.id) } }.padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

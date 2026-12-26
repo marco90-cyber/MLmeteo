@@ -66,7 +66,7 @@ fun SourcesScreen() {
 
         SectionTitle("Gratuite, senza chiave")
         Group {
-            Sources.free.forEachIndexed { i, src ->
+            Sources.free.filter { place == null || Sources.covers(it.id, place.lat, place.lon) }.forEachIndexed { i, src ->
                 if (i > 0) Divider()
                 val v = compare?.get(src.id)
                 Row(
