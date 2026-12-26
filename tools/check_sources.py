@@ -116,8 +116,21 @@ check("elenco ICON-D2", lambda: ls_dwd("icon-d2"))
 check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
 check("kma gdps", lambda: openmeteo("kma_gdps"))
 
-for path in ("", "icon-eu/", "icon-eu/grib/", "icon-eu/grib/00/", "icon-d2/", "icon-d2/grib/", "icon-d2/grib/00/"):
-    check("DIR " + path, lambda: " ".join(re.findall(r'href="([^"?]+)"', get("https://opendata.dwd.de/weather/nwp/" + path).decode()))[:700])
+def walk():
+    base = "https://opendata.dwd.de/weather/nwp/v1/"
+    ls = lambda u: [x for x in re.findall(r'href="([^"?]+)"', get(u).decode()) if x != "../"]
+    def go(path, depth):
+        items = ls(base + path)
+        print("LS v1/" + path + " -> " + " ".join(items[:12] if depth < 3 else items[:40])[:600] + " (%d)" % len(items))
+        dirs = [x for x in items if x.endswith("/")]
+        if depth < 8 and dirs:
+            pick = next((d for d in dirs if d.lower() in ("m/", "icon-eu/", "tot_prec/", "p/", "r/", "s/")), dirs[-1] if depth > 2 else dirs[0])
+            go(path + pick, depth + 1)
+    for m in ls(base):
+        if "eu" in m.lower() or "d2" in m.lower(): go(m, 1)
+    print("LS v1/ -> " + " ".join(ls(base)))
+
+check("esplora DWD", walk)
 
 text = "\n".join(out)
 print(text)
