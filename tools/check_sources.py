@@ -116,6 +116,9 @@ check("elenco ICON-D2", lambda: ls_dwd("icon-d2"))
 check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
 check("kma gdps", lambda: openmeteo("kma_gdps"))
 
+for path in ("", "icon-eu/", "icon-eu/grib/", "icon-eu/grib/00/", "icon-d2/", "icon-d2/grib/", "icon-d2/grib/00/"):
+    check("DIR " + path, lambda: " ".join(re.findall(r'href="([^"?]+)"', get("https://opendata.dwd.de/weather/nwp/" + path).decode()))[:700])
+
 text = "\n".join(out)
 print(text)
 print("::notice title=fonti::" + text.replace("%", "%25").replace("\n", "%0A"))
