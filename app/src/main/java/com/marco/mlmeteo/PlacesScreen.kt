@@ -81,7 +81,8 @@ fun PlacesScreen() {
         try {
             results = WeatherRepo.searchPlaces(query)
             searchError = if (results.isEmpty()) "Nessun risultato" else null
-        } catch (e: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
             searchError = e.message ?: "Errore di rete"
         }
         searching = false

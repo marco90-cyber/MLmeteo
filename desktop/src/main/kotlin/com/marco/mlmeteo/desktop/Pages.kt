@@ -84,6 +84,7 @@ fun PlacesPage() {
         delay(350)
         searching = true
         results = try { WeatherRepo.searchPlaces(query.trim()).also { Log.d("Ricerca '${query.trim()}': ${it.size} risultati") } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { Log.e("Ricerca '${query.trim()}' non riuscita", e); emptyList() }
         Dbg.lastResults = results
         searching = false

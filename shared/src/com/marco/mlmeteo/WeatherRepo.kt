@@ -1,5 +1,6 @@
 package com.marco.mlmeteo
 
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -433,10 +434,42 @@ object WeatherRepo {
     suspend fun searchPlaces(query: String): List<Place> = withContext(Dispatchers.IO) {
         // località di prova: solo scrivendo il nome per intero
         if (query.trim().equals(FakeWeather.place.name, ignoreCase = true)) return@withContext listOf(FakeWeather.place)
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        // "Piano Battaglia (PA)" si cerca come "Piano Battaglia"
+        val text = query.replace(Regex("\\(.*?\\)?"), " ").trim().ifEmpty { query.trim() }
+        val cities = searchCities(text)
+        // contrade, frazioni, rifugi e passi non sono nell'elenco di Open-Meteo: si cercano su OpenStreetMap
+        if (text.length < 4 || cities.any { it.name.equals(text, ignoreCase = true) }) return@withContext cities
+        // si aspetta che si smetta di scrivere (Nominatim non ammette ricerche a ogni lettera)
+        delay(900)
+        val osm = try { searchOsm(text) } catch (e: Exception) { if (cities.isEmpty()) throw e else emptyList() }
+        osm.filter { o -> cities.none { it.name.equals(o.name, ignoreCase = true) && roughKm(it, o) < 3 } } + cities
+    }
+
+    private fun searchOsm(text: String): List<Place> {
+        val q = URLEncoder.encode(text, "UTF-8")
+        val arr = JSONArray(Net.get("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&accept-language=it&q=$q"))
+        return (0 until arr.length()).mapNotNull { i ->
+            val r = arr.getJSONObject(i)
+            val name = r.optString("name").ifBlank { return@mapNotNull null }
+            val a = r.optJSONObject("address")
+            val parts = listOf("municipality", "city", "town", "village", "county", "state", "country")
+                .mapNotNull { k -> a?.optString(k)?.takeIf { it.isNotBlank() && it != name } }.distinct()
+            Place(
+                id = "o" + r.optLong("osm_id", r.optLong("place_id")),
+                name = name,
+                region = parts.joinToString(", "),
+                lat = r.optString("lat").toDouble(),
+                lon = r.optString("lon").toDouble(),
+                cc = a?.optString("country_code").orEmpty().lowercase(),
+            )
+        }.distinctBy { it.name + it.region }
+    }
+
+    private fun searchCities(text: String): List<Place> {
+        val q = URLEncoder.encode(text, "UTF-8")
         val o = JSONObject(Net.get("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=15&language=it&format=json"))
-        val arr = o.optJSONArray("results") ?: return@withContext emptyList()
-        (0 until arr.length()).map { i ->
+        val arr = o.optJSONArray("results") ?: return emptyList()
+        return (0 until arr.length()).map { i ->
             val r = arr.getJSONObject(i)
             val parts = listOf(r.optString("admin2"), r.optString("admin1"), r.optString("country"))
                 .filter { it.isNotBlank() }.distinct()
