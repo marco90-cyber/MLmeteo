@@ -117,18 +117,16 @@ check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
 check("kma gdps", lambda: openmeteo("kma_gdps"))
 
 def walk():
-    base = "https://opendata.dwd.de/weather/nwp/v1/"
+    base = "https://opendata.dwd.de/weather/nwp/v1/m/"
     ls = lambda u: [x for x in re.findall(r'href="([^"?]+)"', get(u).decode()) if x != "../"]
-    def go(path, depth):
-        items = ls(base + path)
-        print("LS v1/" + path + " -> " + " ".join(items[:12] if depth < 3 else items[:40])[:600] + " (%d)" % len(items))
-        dirs = [x for x in items if x.endswith("/")]
-        if depth < 8 and dirs:
-            pick = next((d for d in dirs if d.lower() in ("m/", "icon-eu/", "tot_prec/", "p/", "r/", "s/")), dirs[-1] if depth > 2 else dirs[0])
-            go(path + pick, depth + 1)
-    go("", 0)
-    top = ls(base + "m/")
-    print("LS modelli -> " + " ".join(top))
+    for start in ("icon-eu/p/TOT_PREC/", "icon-d2/p/TOT_PREC/", "icon-eu/p/T/", "icon-d2/p/T_2M/"):
+        path = start
+        for _ in range(8):
+            items = ls(base + path)
+            print("LS %s -> %s (%d)" % (path, " ".join(items[:6] + ["..."] + items[-3:]), len(items)))
+            d = [x for x in items if x.endswith("/")]
+            if not d: break
+            path += "lvt1/" if "lvt1/" in d else d[-1]
 
 check("esplora DWD", walk)
 
