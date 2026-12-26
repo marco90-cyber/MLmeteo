@@ -120,20 +120,24 @@ def walk():
     base = "https://opendata.dwd.de/weather/nwp/v1/m/"
     ls = lambda u: [x for x in re.findall(r'href="([^"?]+)"', get(u).decode()) if x != "../"]
     for m in ("icon-eu", "icon-d2"):
-        for v in ("TOT_PREC", "T_2M"):
-            d = base + "%s/p/%s/r/" % (m, v)
-            d += ls(d)[-3] + "s/"
-            b = get(d + "PT006H00M.grib2")
+        for v in ("CLAT", "CLON"):
+            path = m + "/p/%s/" % v
+            for _ in range(3):
+                items = ls(base + path)
+                print("LS %s -> %s (%d)" % (path, " ".join(items[-4:]), len(items)))
+                if not items[-1].endswith("/"): break
+                path += items[-1]
+            b = get(base + path + ls(base + path)[0])
             pos, info = 16, []
             while b[pos:pos+4] != b"7777":
                 n, k = int.from_bytes(b[pos:pos+4], "big"), b[pos+4]
                 q = lambda a, l: int.from_bytes(b[pos+a-1:pos+a-1+l], "big")
-                if k == 3: info.append("griglia tmpl %d punti %d ni %d nj %d la1 %d lo1 %d di %d" % (q(13,2), q(7,4), q(31,4), q(35,4), q(47,4), q(51,4), q(64,4)))
-                if k == 5: info.append("packing %d" % q(10,2))
+                if k == 5:
+                    import struct
+                    info.append("n %d tmpl %d R %f E %d D %d bit %d" % (q(6,4), q(10,2), struct.unpack(">f", b[pos+11:pos+15])[0], q(16,2), q(18,2), b[pos+19]))
+                if k == 6: info.append("bitmap %d" % b[pos+5])
                 pos += n
             print("LS %s %s %d byte %s" % (m, v, len(b), "; ".join(info)))
-        print("LS %s T livelli p: %s" % (m, " ".join(ls(base + m + "/p/T/lvt1/100/lv1/"))))
-        print("LS %s vars: %s" % (m, " ".join(x[:-1] for x in ls(base + m + "/p/"))))
 
 check("esplora DWD", walk)
 
