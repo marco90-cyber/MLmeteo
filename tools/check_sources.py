@@ -126,9 +126,9 @@ def walk():
         if depth < 8 and dirs:
             pick = next((d for d in dirs if d.lower() in ("m/", "icon-eu/", "tot_prec/", "p/", "r/", "s/")), dirs[-1] if depth > 2 else dirs[0])
             go(path + pick, depth + 1)
-    for m in ls(base):
-        if "eu" in m.lower() or "d2" in m.lower(): go(m, 1)
-    print("LS v1/ -> " + " ".join(ls(base)))
+    go("", 0)
+    top = ls(base + "m/")
+    print("LS modelli -> " + " ".join(top))
 
 check("esplora DWD", walk)
 
