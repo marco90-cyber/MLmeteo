@@ -215,18 +215,23 @@ class RainBlend(private val w: Int, private val h: Int) {
     }
 
     /**
-     * Prova [m] sulle mappe stesse: nasconde un'ora, la ricostruisce dalle due vicine con e senza movimento,
-     * e tiene il movimento solo se indovina meglio dove piove (con rovesci piccoli e sparsi può sbagliare).
+     * Il movimento tra le mappe orarie [maps], ma solo se si dimostra utile con i dati di adesso: lo stima da ore
+     * alterne e prova a ricostruire quelle nascoste. Se non indovina nettamente meglio della semplice dissolvenza
+     * (capita con rovesci piccoli e sparsi, che nascono e muoiono sul posto) restituisce null.
      */
-    fun checked(maps: List<FloatArray>, m: Motion?): Motion? {
-        if (m == null || maps.size < 3) return null
-        val double = Motion(m.nx, m.ny, FloatArray(m.dx.size) { m.dx[it] * 2 }, FloatArray(m.dy.size) { m.dy[it] * 2 })
+    fun usefulMotion(maps: List<FloatArray>): Motion? {
+        if (maps.size < 5) return null
         val with = IntArray(2); val without = IntArray(2)
-        for (k in 1 until maps.size - 1) {
-            hits(between(maps[k - 1], maps[k + 1], double, 0.5f), maps[k]).forEachIndexed { i, v -> with[i] += v }
-            hits(between(maps[k - 1], maps[k + 1], null, 0.5f), maps[k]).forEachIndexed { i, v -> without[i] += v }
+        for (start in 0..1) {
+            val seen = maps.filterIndexed { i, _ -> i % 2 == start }
+            val m = motion(seen) ?: return null
+            for (k in start + 1 until maps.size - 1 step 2) {
+                hits(between(maps[k - 1], maps[k + 1], m, 0.5f), maps[k]).forEachIndexed { i, v -> with[i] += v }
+                hits(between(maps[k - 1], maps[k + 1], null, 0.5f), maps[k]).forEachIndexed { i, v -> without[i] += v }
+            }
         }
-        return m.takeIf { with[0].toDouble() / with[1].coerceAtLeast(1) > without[0].toDouble() / without[1].coerceAtLeast(1) }
+        fun score(v: IntArray) = v[0].toDouble() / v[1].coerceAtLeast(1)
+        return if (score(with) > score(without) * 1.1 + 0.01) motion(maps) else null
     }
 
     private companion object {

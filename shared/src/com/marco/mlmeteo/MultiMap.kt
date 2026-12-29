@@ -129,8 +129,7 @@ object MultiMap {
             // il valore di un'ora è la media di quell'ora: vale per il suo centro, mezz'ora prima della fine
             val maps = (0..HOURS + 1).map { hour.plusHours(it.toLong()) }.mapNotNull { t -> blend(members, t)?.let { t.minusMinutes(30) to it } }
             if (maps.isEmpty()) throw IOException("Dati non disponibili")
-            val rain = maps.map { it.second }
-            val move = calc.checked(rain, calc.motion(rain))
+            val move = calc.usefulMotion(maps.map { it.second })
             lastMoved = move != null
             val now = LocalDateTime.now()
             val start = hour.plusMinutes(now.minute / STEP_MIN * STEP_MIN)
