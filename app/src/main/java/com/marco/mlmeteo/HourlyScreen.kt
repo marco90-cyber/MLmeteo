@@ -16,7 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 @Composable
 fun HourlyScreen() {
@@ -26,8 +25,8 @@ fun HourlyScreen() {
     Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Ora per ora", color = c.ink, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
-                if (place != null) Text(place.name, color = c.inkDim, fontSize = 14.sp, maxLines = 1)
+                Text("Ora per ora", color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold)
+                if (place != null) Text(place.name, color = c.inkDim, fontSize = TextSize.s, maxLines = 1)
             }
             RoundButton(Icons.Filled.Close, "Chiudi") { Nav.back() }
         }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -40,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** Pagina standard con barra in alto e contenuto scorrevole. */
 @Composable
@@ -54,7 +52,7 @@ fun Page(
         Row(Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") { Nav.back() }
             Gap(12)
-            Text(title, color = c.ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Text(title, color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold)
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = 16.dp).navigationBarsPadding(),
@@ -69,7 +67,7 @@ fun Page(
 @Composable
 fun SectionTitle(text: String) {
     val c = LocalAppColors.current
-    Text(text.uppercase(java.util.Locale.ITALY), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
+    Text(text.uppercase(java.util.Locale.ITALY), color = c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
 }
 
 /** true dentro un [Group]: i separatori diventano lo stacco tra le schede, come in MLauncher. */
@@ -96,7 +94,7 @@ fun Divider() {
 @Composable
 fun IconBubble(icon: ImageVector) {
     val c = LocalAppColors.current
-    Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(c.accentContainer), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(44.dp).clip(Round.m).background(c.accentContainer), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = c.onAccentContainer, modifier = Modifier.size(22.dp))
     }
 }
@@ -120,8 +118,8 @@ fun SettingRow(
     ) {
         if (icon != null) IconBubble(icon)
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (enabled) c.ink else c.inkDim, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = c.inkDim, fontSize = 13.sp)
+            Text(title, color = if (enabled) c.ink else c.inkDim, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = c.inkDim, fontSize = TextSize.s)
         }
         trailing?.invoke()
     }
@@ -157,13 +155,13 @@ fun ChoiceDialog(title: String, choices: List<Choice>, selected: String, onPick:
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 choices.forEach { ch ->
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        Modifier.fillMaxWidth().clip(Round.s)
                             .let { if (ch.enabled) it.clickable { onPick(ch.id) } else it }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = ch.id == selected, onClick = { onPick(ch.id) }, enabled = ch.enabled)
-                        Text(ch.label, color = if (ch.enabled) c.ink else c.inkDim, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Text(ch.label, color = if (ch.enabled) c.ink else c.inkDim, fontSize = TextSize.m, modifier = Modifier.weight(1f))
                         if (ch.info != null) {
                             IconButton(onClick = { info = ch }) {
                                 Icon(Icons.Filled.Info, contentDescription = "Informazioni", tint = c.inkDim)

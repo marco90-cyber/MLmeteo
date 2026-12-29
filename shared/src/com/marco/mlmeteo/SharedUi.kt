@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /** Piccoli elementi dell'interfaccia usati sia su Android sia su Windows. */
 
@@ -36,16 +34,16 @@ class LruCache<K, V>(private val max: Int) {
 @Composable
 fun Segmented(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
     val c = LocalAppColors.current
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.card2)) {
+    Row(Modifier.fillMaxWidth().clip(Round.m).background(c.card2)) {
         options.forEach { (id, label) ->
             val sel = id == selected
             Box(
-                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(22.dp))
+                Modifier.weight(1f).height(44.dp).clip(Round.m)
                     .background(if (sel) c.accentContainer else c.card2)
                     .clickable { onPick(id) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -61,7 +59,7 @@ fun CardBox(modifier: Modifier = Modifier, padding: Int = 16, content: @Composab
 
 @Composable
 fun Hint(text: String) {
-    Text(text, color = LocalAppColors.current.inkDim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+    Text(text, color = LocalAppColors.current.inkDim, fontSize = TextSize.s, modifier = Modifier.padding(horizontal = 4.dp))
 }
 
 @Composable

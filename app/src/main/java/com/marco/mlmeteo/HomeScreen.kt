@@ -30,7 +30,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -59,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -100,7 +100,11 @@ fun HomeScreen(onAskGps: () -> Unit) {
             return@Column
         }
         val pager = rememberPagerState(initialPage = Nav.page.coerceIn(0, places.size - 1)) { places.size }
-        LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { Nav.page = it } }
+        LaunchedEffect(pager) {
+            // la Home ritrova la pagina di prima, a meno che nel frattempo se ne sia scelta un'altra dalle località
+            if (pager.currentPage != Nav.page && Nav.page in places.indices) pager.scrollToPage(Nav.page)
+            snapshotFlow { pager.currentPage }.collect { Nav.page = it }
+        }
         TopBar()
         if (places.size > 1) Dots(places.size, pager.currentPage)
         BackHandler(enabled = HomeEdit.editing) { HomeEdit.editing = false }
@@ -120,11 +124,11 @@ private fun EmptyHome(onAskGps: () -> Unit) {
     ) {
         WeatherIcon(2, true, 120.dp)
         Spacer(Modifier.height(16.dp))
-        Text("Benvenuto in MLMeteo", color = c.ink, fontSize = 24.sp, fontWeight = FontWeight.Medium)
+        Text("Benvenuto in MLMeteo", color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(8.dp))
         Text(
             if (AppState.gpsStatus.isNotBlank()) AppState.gpsStatus else "Usa la posizione del telefono o aggiungi una città.",
-            color = c.inkDim, fontSize = 15.sp, textAlign = TextAlign.Center,
+            color = c.inkDim, fontSize = TextSize.m, textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(24.dp))
         Button(onClick = {
@@ -147,7 +151,7 @@ private fun TopBar() {
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("MLMeteo", color = c.ink, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+        Text("MLMeteo", color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
         RoundButton(Icons.Filled.Settings, "Impostazioni") { Nav.go(Screen.SETTINGS) }
     }
 }
@@ -179,8 +183,10 @@ private fun Dots(n: Int, sel: Int) {
 private fun PlacePage(place: Place) {
     val c = LocalAppColors.current
     // comparsa morbida del contenuto (dissolvenza + leggero scorrimento verso l'alto)
-    val appear = remember(place.id) { androidx.compose.animation.core.Animatable(if (AppState.settings.animations == "off") 1f else 0f) }
-    LaunchedEffect(place.id) { appear.animateTo(1f, tween(450)) }
+    // solo la prima volta: tornando dal radar la Home deve essere già lì, perché il radar si richiuda nella sua card
+    var shown by rememberSaveable(place.id) { mutableStateOf(false) }
+    val appear = remember(place.id) { androidx.compose.animation.core.Animatable(if (shown || AppState.settings.animations == "off") 1f else 0f) }
+    LaunchedEffect(place.id) { shown = true; appear.animateTo(1f, tween(450)) }
     val s = AppState.settings
     val f = AppState.forecasts[place.id]
     val err = AppState.errors[place.id]
@@ -193,8 +199,8 @@ private fun PlacePage(place: Place) {
                 return@PullToRefreshBox
             }
             Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Impossibile scaricare i dati", color = c.ink, fontSize = 18.sp)
-                Text(err, color = c.inkDim, fontSize = 14.sp, textAlign = TextAlign.Center)
+                Text("Impossibile scaricare i dati", color = c.ink, fontSize = TextSize.l)
+                Text(err, color = c.inkDim, fontSize = TextSize.s, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = { AppState.refresh(place) }) { Text("Riprova") }
                 Spacer(Modifier.height(8.dp))
@@ -285,13 +291,13 @@ private fun HomeSkeleton() {
     )
     val col = c.card2.copy(alpha = a)
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(28.dp)).background(col))
-        Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(20.dp)).background(col))
+        Box(Modifier.fillMaxWidth().height(230.dp).clip(Round.l).background(col))
+        Box(Modifier.fillMaxWidth().height(110.dp).clip(Round.m).background(col))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.weight(1f).height(152.dp).clip(RoundedCornerShape(20.dp)).background(col))
-            Box(Modifier.weight(1f).height(152.dp).clip(RoundedCornerShape(20.dp)).background(col))
+            Box(Modifier.weight(1f).height(160.dp).clip(Round.m).background(col))
+            Box(Modifier.weight(1f).height(160.dp).clip(Round.m).background(col))
         }
-        Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(20.dp)).background(col))
+        Box(Modifier.fillMaxWidth().height(160.dp).clip(Round.m).background(col))
     }
 }
 
@@ -334,7 +340,7 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
             val textShadow = androidx.compose.ui.text.TextStyle(shadow = shadow)
             // località, ricerca e condivisione
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).clickable { Nav.go(Screen.PLACES) }) {
+                Row(Modifier.weight(1f).clip(Round.m).clickable { Nav.go(Screen.PLACES) }) {
                     Icon(
                         if (place.gps) Icons.Filled.Navigation else Icons.Filled.Place,
                         contentDescription = if (place.gps) "Posizione attuale" else "Località",
@@ -342,8 +348,8 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
                     )
                     Gap(6)
                     Column {
-                        Text(place.name, color = c.ink, fontSize = 25.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = textShadow)
-                        if (place.region.isNotBlank()) Text(place.region, color = c.inkDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(place.name, color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = textShadow)
+                        if (place.region.isNotBlank()) Text(place.region, color = c.inkDim, fontSize = TextSize.s, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Gap(8)
@@ -353,16 +359,16 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
             }
             val date = f.localNow.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ITALY))
             Text(
-                "Oggi  $date", color = c.bg, fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(c.ink).padding(horizontal = 16.dp, vertical = 7.dp),
+                "Oggi  $date", color = c.bg, fontSize = TextSize.m, fontWeight = FontWeight.Medium,
+                modifier = Modifier.clip(Round.m).background(c.ink).padding(horizontal = 16.dp, vertical = 7.dp),
             )
-            Text("ADESSO · " + conditionText(cur.code, cur.isDay).uppercase(Locale.ITALY), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = textShadow)
+            Text("ADESSO · " + conditionText(cur.code, cur.isDay).uppercase(Locale.ITALY), color = c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Bold, style = textShadow)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (cur.temp.ok()) "${tAnim.value.roundToInt()}°" else "—", color = c.ink, fontSize = 96.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 100.sp, style = textShadow)
                 Gap(12)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("MAX ${fmt.temp(today?.tMax ?: Double.NaN)}", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    Text("MIN ${fmt.temp(today?.tMin ?: Double.NaN)}", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("MAX ${fmt.temp(today?.tMax ?: Double.NaN)}", color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.Bold, maxLines = 1)
+                    Text("MIN ${fmt.temp(today?.tMin ?: Double.NaN)}", color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 WeatherIcon(cur.code, cur.isDay, 96.dp, phase = fx.phase, amp = if (mode == "off") 0f else fx.amp)
             }
@@ -372,45 +378,45 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
                 minutes < 60 -> "aggiornato $minutes min fa"
                 else -> "aggiornato alle " + fmt.time(localDateTime(f.fetchedAt))
             }
-            Text("percepita ${fmt.temp(cur.feels)} · $ago" + if (err != null) " · offline" else "", color = c.inkDim, fontSize = 14.sp, style = textShadow)
+            Text("percepita ${fmt.temp(cur.feels)} · $ago" + if (err != null) " · offline" else "", color = c.inkDim, fontSize = TextSize.s, style = textShadow)
             val extra = buildList {
                 val rain = today?.precipSum ?: Double.NaN
                 if (rain.ok() && rain >= 0.1) add("Pioggia oggi ${fmt.rain(rain)}")
                 if (cur.windGusts.ok() && cur.windGusts >= 30) add("Raffiche ${fmt.wind(cur.windGusts)}")
             }
-            if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, style = textShadow)
+            if (extra.isNotEmpty()) Text(extra.joinToString(" · "), color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Medium, style = textShadow)
             // la fascia che viene dopo quella in corso
             dayParts(f.hours, 2).getOrNull(1)?.let { next ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().clip(Round.m).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     WeatherIcon(next.code, next.kind != PartKind.NIGHT && next.kind != PartKind.EVENING, 36.dp)
                     Gap(14)
                     Column(Modifier.weight(1f)) {
-                        Text(next.kind.title.uppercase(Locale.ITALY), color = c.inkDim, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(conditionText(next.code, false), color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(next.kind.title.uppercase(Locale.ITALY), color = c.inkDim, fontSize = TextSize.xs, fontWeight = FontWeight.Bold)
+                        Text(conditionText(next.code, false), color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                     val arrow = if (!next.temp.ok() || !cur.temp.ok()) "" else if (next.temp < cur.temp - 0.5) " ↓" else if (next.temp > cur.temp + 0.5) " ↑" else ""
-                    Text(fmt.temp(next.temp) + arrow, color = c.ink, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(fmt.temp(next.temp) + arrow, color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (f.confidence >= 0) {
                     Row(
-                        Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 9.dp),
+                        Modifier.clip(Round.m).background(c.card2.copy(alpha = 0.7f)).padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val dot = when (f.confidence) { 2 -> Color(0xFF2E9E4F); 1 -> Color(0xFFE0A100); else -> Color(0xFFD9453B) }
                         Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
                         Gap(8)
-                        Text("Affidabilità ${confidenceText(f.confidence).lowercase(Locale.ITALY)}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Affidabilità ${confidenceText(f.confidence).lowercase(Locale.ITALY)}", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "Ora per ora", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(22.dp)).background(c.card2.copy(alpha = 0.7f))
+                    "Ora per ora", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(Round.m).background(c.card2.copy(alpha = 0.7f))
                         .clickable { openHourly(place) }.padding(horizontal = 18.dp, vertical = 11.dp),
                 )
             }
@@ -423,7 +429,7 @@ private fun SourceLine(f: Forecast) {
     val c = LocalAppColors.current
     Text(
         "Dati meteo: ${f.sourceName} (via Open-Meteo / api.met.no) · Radar: $RADAR_NAME · Aria: Copernicus CAMS",
-        color = c.inkDim, fontSize = 12.sp, textAlign = TextAlign.Center,
+        color = c.inkDim, fontSize = TextSize.xs, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().uiCard().clickable { Nav.go(Screen.SOURCES) }.padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
@@ -450,18 +456,18 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
     val t = iconClock()
     var tab by remember { mutableStateOf("temp") }
     val hrs = f.hours.take(24)
-    Column(Modifier.fillMaxWidth().uiCard().padding(vertical = 16.dp)) {
+    Column(Modifier.expandsTo(Screen.HOURLY, place.id).fillMaxWidth().uiCard().padding(vertical = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             CardTitle("Prossime ore")
             Spacer(Modifier.weight(1f))
             Text(
-                "● Radar", color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2).clickable { Nav.go(Screen.RADAR) }.padding(horizontal = 14.dp, vertical = 8.dp),
+                "● Radar", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(Round.m).background(c.card2).clickable { Nav.go(Screen.RADAR) }.padding(horizontal = 14.dp, vertical = 8.dp),
             )
             Gap(6)
             Text(
-                "Tutte le ore ›", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable { openHourly(place) }.padding(horizontal = 6.dp, vertical = 8.dp),
+                "Tutte le ore ›", color = c.accent, fontSize = TextSize.s, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(Round.m).clickable { openHourly(place) }.padding(horizontal = 6.dp, vertical = 8.dp),
             )
         }
         // schede Temperatura / Vento / Pioggia
@@ -469,14 +475,14 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
             listOf("temp" to "Temperatura", "wind" to "Vento", "rain" to "Pioggia").forEach { (k, label) ->
                 val sel = k == tab
                 Text(
-                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (sel) c.accentContainer else c.card2)
+                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(Round.m).background(if (sel) c.accentContainer else c.card2)
                         .clickable { tab = k }.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
         // riepilogo che cambia con la scheda (la riga c'è sempre, così il pannello non cambia altezza)
-        Text(hoursSummary(tab, hrs, fmt), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
+        Text(hoursSummary(tab, hrs, fmt), color = c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
@@ -499,17 +505,17 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
 private fun RadarPreviewCard(place: Place) {
     val c = LocalAppColors.current
     Column(
-        Modifier.fillMaxWidth().uiCard().clickable { Nav.go(Screen.RADAR) },
+        Modifier.expandsTo(Screen.RADAR, place.id).fillMaxWidth().uiCard().clickable { Nav.go(Screen.RADAR) },
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Map, contentDescription = null, tint = c.accent)
             Gap(8)
             CardTitle("Radar")
             Spacer(Modifier.weight(1f))
-            Text("Apri ›", color = c.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.clip(RoundedCornerShape(18.dp)).background(c.card2).padding(horizontal = 14.dp, vertical = 8.dp))
+            Text("Apri ›", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(Round.m).background(c.card2).padding(horizontal = 14.dp, vertical = 8.dp))
         }
-        Box(Modifier.fillMaxWidth().height(180.dp).padding(start = 12.dp, end = 12.dp, bottom = 12.dp).clip(RoundedCornerShape(18.dp))) {
+        Box(Modifier.fillMaxWidth().height(180.dp).padding(start = 12.dp, end = 12.dp, bottom = 12.dp).clip(Round.m)) {
             RadarPreview(place)
         }
     }
@@ -521,10 +527,10 @@ private fun RadarPreviewCard(place: Place) {
 private fun Small(title: String, content: @Composable () -> Unit) {
     val c = LocalAppColors.current
     Column(
-        Modifier.fillMaxWidth().height(152.dp).uiCard().background(tintBrush(metricColor(title), c.dark)).padding(16.dp),
+        Modifier.fillMaxWidth().height(160.dp).uiCard().background(tintBrush(metricColor(title), c.dark)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(title.uppercase(Locale.ITALY), color = c.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title.uppercase(Locale.ITALY), color = c.ink, fontSize = TextSize.xs, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         content()
     }
 }
@@ -533,16 +539,25 @@ private fun Small(title: String, content: @Composable () -> Unit) {
 private fun Big(text: String, unit: String = "") {
     val c = LocalAppColors.current
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(text, color = c.ink, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
+        Text(text, color = c.ink, fontSize = TextSize.xxl, fontWeight = FontWeight.ExtraBold)
         if (unit.isNotBlank()) {
             Gap(6)
-            Text(unit, color = c.inkDim, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 4.dp))
+            Text(unit, color = c.inkDim, fontSize = TextSize.m, fontWeight = FontWeight.Medium, modifier = Modifier.padding(bottom = 4.dp))
         }
     }
 }
 
 @Composable
-private fun Sub(text: String) = Text(text, color = LocalAppColors.current.inkDim, fontSize = 13.sp, maxLines = 2)
+private fun Sub(text: String) = Text(text, color = LocalAppColors.current.inkDim, fontSize = TextSize.s, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+/** Testi a sinistra e disegno a destra. */
+@Composable
+private fun WithGauge(gauge: @Composable (Modifier) -> Unit, texts: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) { texts() }
+        gauge(Modifier.width(58.dp).height(84.dp))
+    }
+}
 
 @Composable
 private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
@@ -610,8 +625,11 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
             }
         }
         HomeItem.VISIBILITY -> Small("Visibilità") {
-            Big(fmt.visibility(cur.visibility))
-            Sub(visibilityText(cur.visibility))
+            WithGauge({ VisibilityGauge(it, cur.visibility) }) {
+                val (v, u) = fmt.visibility(cur.visibility).let { r -> r.substringBefore(' ') to r.substringAfter(' ', "") }
+                Big(v, u)
+                Sub(visibilityText(cur.visibility))
+            }
         }
         HomeItem.AIR -> Small("Qualità dell'aria") {
             val a = AppState.air[place.id]
@@ -621,32 +639,33 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
         }
         HomeItem.POLLEN -> Small("Polline") {
             val top = AppState.pollen[place.id]?.top()
-            Big(top?.first ?: "—")
-            Sub(pollenText(top?.second ?: Double.NaN))
-            if (top != null) Sub("${top.second.roundToInt()} granuli/m³")
+            WithGauge({ PollenGauge(it, top?.second ?: Double.NaN) }) {
+                Text(pollenText(top?.second ?: Double.NaN), color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Sub(top?.first ?: "")
+                if (top != null) Sub("${top.second.roundToInt()} granuli/m³")
+            }
         }
         HomeItem.SEA -> Small("Mare") {
             val m = AppState.marine[place.id]
-            Big(if (m != null && m.waveHeight.ok()) String.format(Locale.ITALY, "%.1f", m.waveHeight) else "—", "m")
-            Sub(seaState(m?.waveHeight ?: Double.NaN))
-            if (m != null && m.seaTemp.ok()) Sub("Acqua ${fmt.temp(m.seaTemp)}" + if (m.wavePeriod.ok()) " · onda ${m.wavePeriod.roundToInt()} s" else "")
+            WithGauge({ SeaGauge(it, m?.waveHeight ?: Double.NaN) }) {
+                Big(if (m != null && m.waveHeight.ok()) String.format(Locale.ITALY, "%.1f", m.waveHeight) else "—", "m")
+                Sub(seaState(m?.waveHeight ?: Double.NaN))
+                if (m != null && m.seaTemp.ok()) Sub("Acqua ${fmt.temp(m.seaTemp)}")
+            }
         }
         HomeItem.CONFIDENCE -> Small("Affidabilità") {
-            Big(confidenceText(f.confidence))
-            Sub(when (f.confidence) {
-                2 -> "I modelli concordano nelle prossime 48 ore"
-                1 -> "Qualche differenza tra i modelli"
-                0 -> "I modelli non concordano: previsione incerta"
-                else -> "Disponibile con il Multimodello"
-            })
-            if (f.spread.ok()) Sub("Scarto medio ${String.format(Locale.ITALY, "%.1f", f.spread)}°")
+            WithGauge({ ConfidenceGauge(it, f.confidence) }) {
+                Text(confidenceText(f.confidence), color = c.ink, fontSize = TextSize.xl, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Sub(confidenceDetail(f.confidence))
+                if (f.spread.ok()) Sub("Scarto ${String.format(Locale.ITALY, "%.1f", f.spread)}°")
+            }
         }
         HomeItem.MOON -> Small("Luna") {
             val m = moonInfo(f.localNow.toLocalDate())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 MoonDrawing(m, Modifier.size(40.dp))
                 Gap(10)
-                Text(m.name, color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(m.name, color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
             }
             Sub("Illuminata al ${(m.illumination * 100).roundToInt()}%")
         }
@@ -699,8 +718,8 @@ private fun SunCard(f: Forecast, fmt: Fmt) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Alba ${fmt.time(sr)}", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text("Tramonto ${fmt.time(ss)}", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text("Alba ${fmt.time(sr)}", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
+            Text("Tramonto ${fmt.time(ss)}", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -750,12 +769,12 @@ private fun EditBar() {
     var adding by remember { mutableStateOf(false) }
     val hidden = s.orderedItems().filter { !s.visible(it) }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(c.accentContainer).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        Modifier.fillMaxWidth().clip(Round.l).background(c.accentContainer).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Modifica Home", color = c.onAccentContainer, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Tieni premuto un pannello e portalo dove vuoi · − per toglierlo", color = c.onAccentContainer, fontSize = 12.sp)
+            Text("Modifica Home", color = c.onAccentContainer, fontSize = TextSize.m, fontWeight = FontWeight.Medium)
+            Text("Tieni premuto un pannello e portalo dove vuoi · − per toglierlo", color = c.onAccentContainer, fontSize = TextSize.xs)
         }
         if (hidden.isNotEmpty()) {
             androidx.compose.material3.TextButton(onClick = { adding = true }) {
@@ -773,13 +792,13 @@ private fun EditBar() {
                 Column {
                     hidden.forEach { h ->
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { HomeEdit.show(h.id); adding = false }
+                            Modifier.fillMaxWidth().clip(Round.s).clickable { HomeEdit.show(h.id); adding = false }
                                 .padding(vertical = 12.dp, horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = null, tint = c.accent)
                             Gap(12)
-                            Text(h.title, color = c.ink, fontSize = 16.sp)
+                            Text(h.title, color = c.ink, fontSize = TextSize.m)
                         }
                     }
                 }
@@ -813,7 +832,7 @@ private fun Panel(placeId: String, item: HomeItem, content: @Composable () -> Un
                     translationX = HomeEdit.finger.x - HomeEdit.grab.x - b.left
                     translationY = HomeEdit.finger.y - HomeEdit.grab.y - b.top
                     shadowElevation = 28f
-                    shape = RoundedCornerShape(24.dp)
+                    shape = Round.l
                     clip = false
                 } else if (editing) {
                     rotationZ = angle * (if (item.ordinal % 2 == 0) 1f else -1f)
@@ -875,22 +894,22 @@ private fun AlertsBanner(place: Place) {
             AlertsWarning(failed, empty = true)
         } else {
             // visibile solo in modifica, per poterlo spostare
-            CardBox { Text("Allerte meteo (compare solo quando ce ne sono)", color = c.inkDim, fontSize = 14.sp) }
+            CardBox { Text("Allerte meteo (compare solo quando ce ne sono)", color = c.inkDim, fontSize = TextSize.s) }
         }
         return
     }
     val top = list.first()
     val (bg, fg) = alertColors(top.level, c.dark)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(bg).clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().clip(Round.l).background(bg).clickable { open = true }.padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(alertIcon(top), contentDescription = null, tint = fg)
         Gap(12)
         Column(Modifier.weight(1f)) {
-            Text(top.title, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(top.title, color = fg, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
             val whenTxt = alertWhen(top)
-            Text("${top.source} · $whenTxt" + if (list.size > 1) " · altre ${list.size - 1}" else "", color = fg, fontSize = 13.sp)
+            Text("${top.source} · $whenTxt" + if (list.size > 1) " · altre ${list.size - 1}" else "", color = fg, fontSize = TextSize.s)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = fg)
     }
@@ -903,14 +922,14 @@ private fun AlertsBanner(place: Place) {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     list.forEach { a ->
                         val (b2, f2) = alertColors(a.level, c.dark)
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(b2).padding(12.dp)) {
+                        Column(Modifier.fillMaxWidth().clip(Round.m).background(b2).padding(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(alertIcon(a), contentDescription = null, tint = f2, modifier = Modifier.size(20.dp))
                                 Gap(8)
-                                Text(a.title, color = f2, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(a.title, color = f2, fontWeight = FontWeight.Bold, fontSize = TextSize.m)
                             }
-                            Text("${a.area} · ${alertWhen(a)}", color = f2, fontSize = 13.sp)
-                            Text(a.detail + "\nFonte: ${a.source}", color = f2, fontSize = 12.sp)
+                            Text("${a.area} · ${alertWhen(a)}", color = f2, fontSize = TextSize.s)
+                            Text(a.detail + "\nFonte: ${a.source}", color = f2, fontSize = TextSize.xs)
                         }
                     }
                 }
@@ -929,7 +948,7 @@ private fun AlertsWarning(st: AlertsRepo.Status, empty: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Warning, contentDescription = "Attenzione", tint = c.inkDim, modifier = Modifier.size(20.dp))
             Gap(10)
-            Text((if (empty) "Allerte non verificate: " else "Allerte forse non aggiornate: ") + st.failedText() + " " + last, color = c.inkDim, fontSize = 13.sp)
+            Text((if (empty) "Allerte non verificate: " else "Allerte forse non aggiornate: ") + st.failedText() + " " + last, color = c.inkDim, fontSize = TextSize.s)
         }
     }
 }

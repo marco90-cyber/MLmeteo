@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 fun currentPlace(): Place? = AppState.places.let { it.getOrNull(Nav.page) ?: it.firstOrNull() }
 
@@ -52,10 +51,10 @@ fun SourcesScreen() {
         ) {
             RadioButton(selected = s.sourceId == "consensus", onClick = { pick("consensus") })
             Column(Modifier.weight(1f)) {
-                Text("Multimodello", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text("Media pesata di ECMWF, AIFS, ICON, ItaliaMeteo, Météo-France e Met Office: nelle prime 48 ore pesano di più i modelli ad alta risoluzione, poi ECMWF", color = c.inkDim, fontSize = 13.sp)
+                Text("Multimodello", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
+                Text("Media pesata di ECMWF, AIFS, ICON, ItaliaMeteo, Météo-France e Met Office: nelle prime 48 ore pesano di più i modelli ad alta risoluzione, poi ECMWF", color = c.inkDim, fontSize = TextSize.s)
             }
-            Text(cons?.let { fmt.temp(it) } ?: "", color = c.ink, fontSize = 28.sp, modifier = Modifier.padding(end = 8.dp))
+            Text(cons?.let { fmt.temp(it) } ?: "", color = c.ink, fontSize = TextSize.xl, modifier = Modifier.padding(end = 8.dp))
         }
 
         SectionTitle("Gratuite, senza chiave")
@@ -69,14 +68,14 @@ fun SourcesScreen() {
                 ) {
                     RadioButton(selected = s.sourceId == src.id, onClick = { pick(src.id) })
                     Column(Modifier.weight(1f)) {
-                        Text(src.name, color = c.ink, fontSize = 15.sp)
+                        Text(src.name, color = c.ink, fontSize = TextSize.m)
                         Text(
                             when {
                                 compare == null -> src.area
                                 v == null -> "Non disponibile qui"
                                 else -> conditionText(v.second)
                             },
-                            color = c.inkDim, fontSize = 13.sp,
+                            color = c.inkDim, fontSize = TextSize.s,
                         )
                     }
                     when {
@@ -84,7 +83,7 @@ fun SourcesScreen() {
                         v != null -> {
                             WeatherIcon(v.second, true, 28.dp)
                             Gap(6)
-                            Text(fmt.temp(v.first), color = c.ink, fontSize = 24.sp, modifier = Modifier.padding(end = 8.dp))
+                            Text(fmt.temp(v.first), color = c.ink, fontSize = TextSize.xl, modifier = Modifier.padding(end = 8.dp))
                         }
                     }
                 }
@@ -102,10 +101,10 @@ fun SourcesScreen() {
                 ) {
                     RadioButton(selected = s.sourceId == src.id, onClick = { pick(src.id) }, enabled = has)
                     Column(Modifier.weight(1f)) {
-                        Text(src.name, color = c.ink, fontSize = 15.sp)
-                        Text(if (has) "Chiave salvata" else "Inserisci la chiave per usarla", color = c.inkDim, fontSize = 13.sp)
+                        Text(src.name, color = c.ink, fontSize = TextSize.m)
+                        Text(if (has) "Chiave salvata" else "Inserisci la chiave per usarla", color = c.inkDim, fontSize = TextSize.s)
                     }
-                    FilledTonalButton(onClick = { Nav.go(Screen.API_KEYS) }) { Text("Chiave", fontSize = 13.sp) }
+                    FilledTonalButton(onClick = { Nav.go(Screen.API_KEYS) }) { Text("Chiave", fontSize = TextSize.s) }
                 }
             }
         }

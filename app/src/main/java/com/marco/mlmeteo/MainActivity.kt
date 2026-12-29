@@ -9,10 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -87,7 +83,7 @@ fun Root() {
         }
         val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
         LaunchedEffect(Unit) {
-            val anyNotif = s.notifAlerts || s.notifRain || s.notifMorning || s.notifAfternoon || s.notifEvening || s.notifNight || s.notifStatus
+            val anyNotif = s.notifAlerts || s.notifRain || s.notifMorning || s.notifAfternoon || s.notifEvening || s.notifNight || s.notifStatus || s.personal.values.any { it.on }
             val sp = AppState.app.getSharedPreferences("mlmeteo_notif", android.content.Context.MODE_PRIVATE)
             if (anyNotif && android.os.Build.VERSION.SDK_INT >= 33 && !Notify.canPost(AppState.app) && !sp.getBoolean("asked", false)) {
                 sp.edit().putBoolean("asked", true).apply()
@@ -104,11 +100,7 @@ fun Root() {
         }
         BackHandler(enabled = Nav.stack.size > 1) { Nav.back() }
         Box(Modifier.fillMaxSize().background(c.bg)) {
-            AnimatedContent(
-                targetState = Nav.stack.last(),
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "nav",
-            ) { screen ->
+            AnimatedScreens { screen ->
                 when (screen) {
                     Screen.HOME -> HomeScreen(onAskGps = {
                         permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))

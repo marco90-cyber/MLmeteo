@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
@@ -307,7 +306,7 @@ fun modelMaxHours(model: String) = when (model) {
 // ------------------------------------------------------------------ schermata Radar
 
 @Composable
-private fun FloatBox(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(24.dp), content: @Composable () -> Unit) {
+private fun FloatBox(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = Round.l, content: @Composable () -> Unit) {
     val c = LocalAppColors.current
     Box(modifier.shadow(6.dp, shape).clip(shape).background(c.card)) { content() }
 }
@@ -326,11 +325,11 @@ private fun MapButton(icon: ImageVector, label: String, active: Boolean = false,
 private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalAppColors.current
     Box(
-        Modifier.clip(RoundedCornerShape(18.dp))
+        Modifier.clip(Round.m)
             .background(if (selected) c.accentContainer else c.card2)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        Text(text, color = if (selected) c.onAccentContainer else c.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = if (selected) c.onAccentContainer else c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -495,7 +494,7 @@ fun RadarScreen() {
                 MapButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") { radarBack() }
                 FloatBox(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(place?.name ?: "Radar", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(place?.name ?: "Radar", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium, maxLines = 1)
                         Text(
                             when {
                                 mode == RadarMode.DPC -> "Radar Protezione Civile + previsto 60 min"
@@ -508,13 +507,13 @@ fun RadarScreen() {
                                 model == "ecmwf" -> "Previsione ECMWF HD (0,1°)"
                                 else -> "Previsione ICON-2I (2,2 km)"
                             },
-                            color = c.inkDim, fontSize = 12.sp, maxLines = 1,
+                            color = c.inkDim, fontSize = TextSize.xs, maxLines = 1,
                         )
                     }
                 }
                 MapButton(Icons.Filled.Brightness6, "Luminosità della mappa", active = showSources) { showSources = !showSources }
             }
-            FloatBox(Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally), RoundedCornerShape(22.dp)) {
+            FloatBox(Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally), Round.m) {
                 Segmented(listOf("obs" to "Radar", "fc" to "Previsione"), if (autoForecast) "fc" else "obs") {
                     autoForecast = it == "fc"; playing = false
                 }
@@ -603,7 +602,7 @@ fun RadarScreen() {
                     }
                     Gap(12)
                     Text(
-                        label, color = if (future) c.accent else c.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+                        label, color = if (future) c.accent else c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium,
                         maxLines = 2, modifier = Modifier.weight(1f),
                     )
                     if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -638,7 +637,7 @@ fun RadarScreen() {
                 if (showLightning) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Bolt, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(14.dp))
-                        Text(" Fulmini dal satellite: zone colpite negli ultimi minuti", color = c.inkDim, fontSize = 12.sp)
+                        Text(" Fulmini dal satellite: zone colpite negli ultimi minuti", color = c.inkDim, fontSize = TextSize.xs)
                     }
                 }
                 Text(
@@ -651,7 +650,7 @@ fun RadarScreen() {
                         model == "ecmwf" -> "ECMWF open data (CC-BY 4.0)"
                         else -> "ICON-2I: ItaliaMeteo / ARPAE"
                     } + if (showLightning) " · Fulmini: © EUMETSAT" else "",
-                    color = c.inkDim, fontSize = 11.sp,
+                    color = c.inkDim, fontSize = TextSize.xs,
                 )
             }
         }
@@ -661,7 +660,7 @@ fun RadarScreen() {
         if (showSources) {
             FloatBox(
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 150.dp, start = 24.dp, end = 24.dp).fillMaxWidth(),
-                RoundedCornerShape(22.dp),
+                Round.m,
             ) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Brightness6, contentDescription = null, tint = c.ink, modifier = Modifier.size(22.dp))
@@ -674,7 +673,7 @@ fun RadarScreen() {
                         colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
                     )
                     Gap(8)
-                    Text("${s.mapBrightness}%", color = c.inkDim, fontSize = 13.sp)
+                    Text("${s.mapBrightness}%", color = c.inkDim, fontSize = TextSize.s)
                 }
             }
         }
@@ -686,7 +685,7 @@ private fun Legend(layer: MapLayer, forecast: Boolean) {
     val c = LocalAppColors.current
     val stops = layer.stops
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (forecast) "${layer.label} (${layer.unit})" else "Pioggia", color = c.ink, fontSize = 12.sp)
+        Text(if (forecast) "${layer.label} (${layer.unit})" else "Pioggia", color = c.ink, fontSize = TextSize.xs)
         Gap(8)
         Canvas(Modifier.weight(1f).height(10.dp)) {
             drawRoundRect(
@@ -698,7 +697,7 @@ private fun Legend(layer: MapLayer, forecast: Boolean) {
         Text(
             if (forecast) "${stops.first().first.let { if (it < 1) it.toString().replace('.', ',') else it.roundToInt().toString() }}–${stops.last().first.roundToInt()}"
             else "debole → forte",
-            color = c.ink, fontSize = 12.sp,
+            color = c.ink, fontSize = TextSize.xs,
         )
     }
 }

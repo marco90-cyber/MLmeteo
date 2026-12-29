@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
@@ -56,8 +55,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -117,6 +118,7 @@ fun SkyView(f: Forecast, fmt: Fmt) {
     }
     val pos = remember(f) { Animatable(start.toFloat()) }
     val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
     val selected by remember(f) { derivedStateOf { pos.value.roundToInt().coerceIn(0, hours.lastIndex) } }
     val h = hours[selected]
     var playing by remember { mutableStateOf(false) }
@@ -152,28 +154,30 @@ fun SkyView(f: Forecast, fmt: Fmt) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(daySummary(f.hours, fmt), color = c.inkDim, fontSize = 14.sp, modifier = Modifier.fillMaxWidth())
-        Text(relativeDay(h.time.toLocalDate(), f.localNow.toLocalDate()).uppercase(Locale.ITALY), color = c.accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(daySummary(f.hours, fmt), color = c.inkDim, fontSize = TextSize.s, modifier = Modifier.fillMaxWidth())
+        Text(relativeDay(h.time.toLocalDate(), f.localNow.toLocalDate()).uppercase(Locale.ITALY), color = c.accent, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text((if (selected == nowIndex) "Ora " else "") + fmt.time(h.time), color = c.inkDim, fontSize = 30.sp)
+            Text((if (selected == nowIndex) "Ora " else "") + fmt.time(h.time), color = c.inkDim, fontSize = TextSize.xxl)
             Gap(14)
             Text(fmt.temp(h.temp), color = c.ink, fontSize = 52.sp, fontWeight = FontWeight.ExtraBold)
         }
         val event = sunEventsIn(f.days, h.time).firstOrNull()?.let { (rise, at) -> " · ${if (rise) "Alba" else "Tramonto"} ${fmt.time(at)}" } ?: ""
-        Text(conditionText(h.code, h.isDay) + event, color = c.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(conditionText(h.code, h.isDay) + event, color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         val details = listOf(
             if (h.feels.ok()) "percepita ${fmt.temp(h.feels)}" else "",
             if (h.wind.ok()) "${windFeel(h.wind)} ${fmt.wind(h.wind)}" else "",
             fmt.rainShort(h.precipProb, h.precip).let { if (it.isEmpty()) "" else "pioggia $it" },
         ).filter { it.isNotEmpty() }.joinToString(" · ")
-        Text(details.ifEmpty { " " }, color = c.inkDim, fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 2)
-        Box(Modifier.fillMaxWidth().height(SkyHeight + StripHeight).clip(RoundedCornerShape(28.dp))) {
+        Text(details.ifEmpty { " " }, color = c.inkDim, fontSize = TextSize.s, textAlign = TextAlign.Center, maxLines = 2)
+        Box(Modifier.fillMaxWidth().height(SkyHeight + StripHeight).clip(Round.l)) {
             Canvas(
                 Modifier.fillMaxSize()
                     .draggable(
                         rememberDraggableState { d ->
                             job?.cancel()
-                            job = scope.launch { pos.snapTo((pos.value - d / cellPx).coerceIn(0f, hours.lastIndex.toFloat())) }
+                            val to = (pos.value - d / cellPx).coerceIn(0f, hours.lastIndex.toFloat())
+                            if (to.roundToInt() != selected) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            job = scope.launch { pos.snapTo(to) }
                         },
                         Orientation.Horizontal,
                         onDragStarted = { playing = false },
@@ -199,7 +203,7 @@ fun SkyView(f: Forecast, fmt: Fmt) {
             }
         }
         Button(onClick = { goTo(nowIndex) }) { Text("Torna a ora") }
-        Text("Trascina il cielo: a sinistra le ore passate, a destra quelle che arrivano", color = c.inkDim, fontSize = 12.sp,
+        Text("Trascina il cielo: a sinistra le ore passate, a destra quelle che arrivano", color = c.inkDim, fontSize = TextSize.xs,
             textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 16.dp))
     }
 }
@@ -361,7 +365,7 @@ private fun DrawScope.drawSkyTimeline(
         if (d == hours[i - 1].time.toLocalDate()) continue
         val lx = x(i - 0.5f)
         drawLine(Color.White.copy(alpha = 0.7f), Offset(lx, 0f), Offset(lx, size.height), 1.5.dp.toPx())
-        val l = m.measure(AnnotatedString(relativeDay(d, f.localNow.toLocalDate())), TextStyle(color = Color(0xFF1B1D33), fontSize = 12.sp, fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false)
+        val l = m.measure(AnnotatedString(relativeDay(d, f.localNow.toLocalDate())), TextStyle(color = Color(0xFF1B1D33), fontSize = TextSize.xs, fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false)
         val chip = Offset(lx + 6.dp.toPx(), 66.dp.toPx())
         drawRoundRect(Color.White.copy(alpha = 0.9f), chip, Size(l.size.width + 18.dp.toPx(), l.size.height + 8.dp.toPx()), CornerRadius(14.dp.toPx()))
         drawText(l, topLeft = chip + Offset(9.dp.toPx(), 4.dp.toPx()))

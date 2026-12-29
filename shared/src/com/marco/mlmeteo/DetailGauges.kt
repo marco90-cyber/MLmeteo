@@ -1,5 +1,7 @@
 package com.marco.mlmeteo
 
+import androidx.compose.ui.graphics.lerp
+import kotlin.math.ln
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -129,7 +131,7 @@ fun WindCompass(modifier: Modifier, dirDeg: Double, speedKmh: Double) {
                 Offset(center.x + (r - (4 + len) * density) * cos(a).toFloat(), center.y + (r - (4 + len) * density) * sin(a).toFloat()),
                 1.5f * density)
         }
-        val n = tm.measure("N", TextStyle(color = c.inkDim, fontSize = 10.sp))
+        val n = tm.measure("N", TextStyle(color = c.inkDim, fontSize = TextSize.xs))
         drawText(n, topLeft = Offset(center.x - n.size.width / 2f, 6f * density))
         if (dirDeg.ok()) {
             val wobble = sin(t * (1.5f + (speedKmh / 40.0).toFloat().coerceAtMost(2f))) * (3f + (speedKmh / 10.0).toFloat().coerceAtMost(6f))
@@ -200,7 +202,7 @@ fun RainBeaker(modifier: Modifier, mm: Double, raining: Boolean) {
             if (long && i > 0) {
                 val v = max * i / 4
                 val txt = if (v >= 10 || v % 1.0 == 0.0) "${v.toInt()}" else String.format("%.1f", v).replace('.', ',')
-                val m = tm.measure(txt, TextStyle(color = c.inkDim, fontSize = 9.sp))
+                val m = tm.measure(txt, TextStyle(color = c.inkDim, fontSize = 11.sp))
                 drawText(m, topLeft = Offset((l - 6 * density - m.size.width).coerceAtLeast(0f), y - m.size.height / 2f))
             }
         }
@@ -280,4 +282,137 @@ fun sunPosition(rise: LocalDateTime?, set: LocalDateTime?, now: LocalDateTime): 
     val night = (24 * 3600f - day).coerceAtLeast(1f)
     val since = if (now.isAfter(set)) seconds(set, now) else night - seconds(now, rise)
     return SunPosition(true, (since / night).coerceIn(0f, 1f))
+}
+
+/** Visibilità: file di colline che spariscono nella foschia quando si vede poco lontano. */
+@Composable
+fun VisibilityGauge(modifier: Modifier, meters: Double) {
+    val c = LocalAppColors.current
+    // scala logaritmica: 200 m = tutto nella nebbia, 20 km = tutto nitido
+    val clear = rememberGrow(if (!meters.ok()) 0f else ((ln(meters.coerceAtLeast(1.0)) - ln(200.0)) / (ln(20_000.0) - ln(200.0))).toFloat().coerceIn(0f, 1f))
+    val t = gaugeClock()
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val frame = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(12 * density))) }
+        clipPath(frame) {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFF8FC4EE), Color(0xFFDDEBF5))))
+            // dalla più lontana alla più vicina: la lontana si vede solo con l'aria limpida
+            for (k in 0 until 4) {
+                val near = k / 3f
+                val seen = ((clear - (0.75f - near * 0.75f)) * 4f + 0.12f).coerceIn(0.06f, 1f)
+                val base = h * (0.38f + near * 0.42f)
+                val hill = Path().apply {
+                    moveTo(0f, h); lineTo(0f, base)
+                    for (i in 0..12) lineTo(w * i / 12f, base - (0.5f + 0.5f * sin(i * (0.55f + k * 0.17f) + k * 2.1f)) * h * (0.20f - near * 0.08f))
+                    lineTo(w, h); close()
+                }
+                drawPath(hill, lerp(Color(0xFFD3DDE6), lerp(Color(0xFF6E9CC4), Color(0xFF2F6B4F), near), seen))
+            }
+            // banchi di foschia che scorrono piano
+            val haze = (1f - clear) * 0.55f
+            if (haze > 0.02f) for (k in 0 until 3) {
+                val y = h * (0.45f + k * 0.17f)
+                val dx = sin(t * 0.5f + k * 2f) * 6 * density
+                drawLine(Color.White.copy(alpha = haze), Offset(-8 * density + dx, y), Offset(w + 8 * density + dx, y), 9 * density, StrokeCap.Round)
+            }
+        }
+        drawPath(frame, c.outline, style = Stroke(1.5f * density))
+    }
+}
+
+/** Polline: un fiore, con tanti più granuli nell'aria quanto più è alto il livello. */
+@Composable
+fun PollenGauge(modifier: Modifier, grains: Double) {
+    val g = rememberGrow(1f)
+    val t = gaugeClock()
+    val level = when { !grains.ok() -> 0; grains < 10 -> 2; grains < 50 -> 5; grains < 200 -> 9; else -> 14 }
+    val petal = when { !grains.ok() || grains < 10 -> Color(0xFF8BC34A); grains < 50 -> Color(0xFFFFCA28); grains < 200 -> Color(0xFFFF9800); else -> Color(0xFFE53935) }
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val sway = sin(t * 1.4f) * 2.5f * density
+        val head = Offset(w * 0.42f + sway, h * 0.46f)
+        val stem = Path().apply { moveTo(w * 0.42f, h); quadraticBezierTo(w * 0.36f, h * 0.75f, head.x, head.y) }
+        drawPath(stem, Color(0xFF5E9E3E), style = Stroke(3 * density, cap = StrokeCap.Round))
+        drawOval(Color(0xFF6FB04A), Offset(w * 0.42f, h * 0.76f), Size(w * 0.26f, h * 0.08f))
+        val r = w * 0.13f * g
+        for (k in 0 until 7) {
+            val a = k * 2 * PI / 7 + t * 0.05
+            drawCircle(petal, r, Offset(head.x + (cos(a) * r * 1.55f).toFloat(), head.y + (sin(a) * r * 1.55f).toFloat()))
+        }
+        drawCircle(Color(0xFF7A5230), r * 0.95f, head)
+        // granuli portati dal vento verso destra
+        for (k in 0 until level) {
+            val seed = (k * 0.618f) % 1f
+            val ph = (seed + t * (0.05f + 0.02f * (k % 3))) % 1f
+            val x = head.x + ph * (w - head.x)
+            val y = h * (0.05f + 0.62f * ((k * 0.381f + 0.2f) % 1f)) + sin(t * 1.3f + k) * 3 * density
+            drawCircle(Color(0xFFE0A100).copy(alpha = 0.95f - ph * 0.5f), (1.6f + (k % 3) * 0.6f) * density, Offset(x, y))
+        }
+    }
+}
+
+/** Mare: onde alte quanto quelle previste (fino a 4 m) e una barchetta che ci sta sopra. */
+@Composable
+fun SeaGauge(modifier: Modifier, waveHeight: Double) {
+    val c = LocalAppColors.current
+    val f = rememberGrow((waveHeight.orZero() / 4.0).toFloat().coerceIn(0f, 1f))
+    val t = gaugeClock()
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val amp = h * (0.012f + 0.13f * f)
+        fun y(x: Float, k: Int) = h * (0.56f + k * 0.14f) + sin(x / w * 2 * PI.toFloat() * (1.1f + k * 0.25f) + t * (1.2f + f) + k * 1.9f) * amp
+        val frame = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, w, h, CornerRadius(12 * density))) }
+        clipPath(frame) {
+            drawRect(Brush.verticalGradient(listOf(Color(0xFFBFE3F5), Color(0xFFEAF6FB))))
+            fun wave(k: Int, color: Color) {
+                val p = Path().apply { moveTo(0f, h); for (i in 0..16) { val x = w * i / 16f; lineTo(x, y(x, k)) }; lineTo(w, h); close() }
+                drawPath(p, color)
+            }
+            wave(0, Color(0xFF5BB4D8))
+            // la barca segue l'onda e si inclina con la sua pendenza
+            val bx = w * 0.5f
+            val by = y(bx, 0)
+            val slope = Math.toDegrees(kotlin.math.atan2((y(bx + 4 * density, 0) - y(bx - 4 * density, 0)).toDouble(), (8 * density).toDouble())).toFloat()
+            rotate(slope, Offset(bx, by)) {
+                val u = w * 0.13f
+                drawPath(Path().apply { moveTo(bx - u * 1.4f, by - u * 0.35f); lineTo(bx + u * 1.4f, by - u * 0.35f); lineTo(bx + u * 0.9f, by + u * 0.45f); lineTo(bx - u * 0.9f, by + u * 0.45f); close() }, Color(0xFFB5542F))
+                drawPath(Path().apply { moveTo(bx, by - u * 0.5f); lineTo(bx, by - u * 2.7f); lineTo(bx + u * 1.3f, by - u * 0.6f); close() }, Color.White)
+            }
+            wave(1, Color(0xFF2B93BD))
+            wave(2, Color(0xFF14698F))
+        }
+        drawPath(frame, c.outline, style = Stroke(1.5f * density))
+    }
+}
+
+/** Affidabilità: le curve dei modelli partono insieme e restano vicine, oppure si aprono a ventaglio. */
+@Composable
+fun ConfidenceGauge(modifier: Modifier, confidence: Int) {
+    val c = LocalAppColors.current
+    val g = rememberGrow(1f)
+    val spread = when (confidence) { 2 -> 0.10f; 1 -> 0.32f; 0 -> 0.72f; else -> 0f }
+    val color = when (confidence) { 2 -> Color(0xFF43A857); 1 -> Color(0xFFE0A100); 0 -> Color(0xFFD9453B); else -> c.inkDim }
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val x0 = 5 * density
+        val end = x0 + (w - x0 * 2) * g
+        for (k in -2..2) {
+            val off = k / 2f * spread * h * 0.5f * g
+            val line = Path().apply {
+                moveTo(x0, h / 2)
+                cubicTo(x0 + (end - x0) * 0.4f, h * 0.36f, x0 + (end - x0) * 0.6f, h / 2 + off * 0.6f, end, h / 2 + off)
+            }
+            drawPath(line, color.copy(alpha = if (k == 0) 1f else 0.6f), style = Stroke((if (k == 0) 3f else 2f) * density, cap = StrokeCap.Round))
+            drawCircle(color, (if (k == 0) 3.5f else 2.5f) * density, Offset(end, h / 2 + off))
+        }
+        drawCircle(c.ink, 4 * density, Offset(x0, h / 2))
+    }
+}
+
+/** Una riga per la card dell'affidabilità. */
+fun confidenceDetail(confidence: Int): String = when (confidence) {
+    2 -> "I modelli concordano"
+    1 -> "Qualche differenza"
+    0 -> "I modelli non concordano"
+    else -> "Solo con il Multimodello"
 }

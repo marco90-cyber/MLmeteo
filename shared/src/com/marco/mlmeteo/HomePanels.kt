@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Map
@@ -52,9 +51,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle as UiTextStyle
 import androidx.compose.ui.text.drawText
@@ -74,7 +75,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun CardTitle(text: String) {
-    Text(text, color = LocalAppColors.current.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+    Text(text, color = LocalAppColors.current.ink, fontSize = TextSize.l, fontWeight = FontWeight.ExtraBold)
 }
 
 /** Il meteo di adesso come testo, da condividere o copiare. */
@@ -104,26 +105,26 @@ fun DayPartsCard(f: Forecast, fmt: Fmt) {
             val look = partLook(p.kind)
             val dayLight = p.kind == PartKind.MORNING || p.kind == PartKind.AFTERNOON
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(look.colors)).padding(12.dp),
+                Modifier.weight(1f).clip(Round.l).background(Brush.verticalGradient(look.colors)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(p.kind.title.uppercase(Locale.ITALY), color = look.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                FitText(p.kind.title.uppercase(Locale.ITALY), look.ink, 12, FontWeight.Bold)
                 // "oggi" fino alle 6 del mattino dopo, poi il nome del giorno
                 Text(
                     if (!p.date.isAfter(today)) "oggi" else "domani",
-                    color = look.ink.copy(alpha = 0.8f), fontSize = 11.sp,
+                    color = look.ink.copy(alpha = 0.8f), fontSize = TextSize.xs,
                 )
                 Spacer(Modifier.height(8.dp))
                 WeatherIcon(p.code, dayLight, 40.dp)
-                Text(fmt.temp(p.temp), color = look.ink, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-                Text(conditionText(p.code, dayLight), color = look.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                Text(fmt.temp(p.temp), color = look.ink, fontSize = TextSize.xxl, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text(conditionText(p.code, dayLight), color = look.ink, fontSize = TextSize.xs, fontWeight = FontWeight.Bold,
                     maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
                 RainBox(p, fmt, look.ink, Color.White.copy(alpha = if (dayLight) 0.45f else 0.18f))
                 val tip = clothingFor(p.temp, p.rainy)
                 if (AppState.settings.clothingTips && tip.isNotEmpty()) {
                     Text(
-                        tip, color = look.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, lineHeight = 14.sp,
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                        tip, color = look.ink, fontSize = TextSize.xs, fontWeight = FontWeight.Bold, maxLines = 2, minLines = 2, lineHeight = 14.sp,
+                        modifier = Modifier.fillMaxWidth().clip(Round.s)
                             .background(Color.White.copy(alpha = if (dayLight) 0.45f else 0.18f)).padding(horizontal = 8.dp, vertical = 5.dp),
                     )
                 }
@@ -145,13 +146,13 @@ private fun RainBox(p: DayPart, fmt: Fmt, ink: Color, bg: Color) {
         else -> listOfNotNull(prob ?: mm)
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(bg).padding(horizontal = 6.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().clip(Round.s).background(bg).padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Filled.WaterDrop, contentDescription = "Pioggia", tint = ink, modifier = Modifier.size(14.dp))
         Gap(4)
         Column {
-            lines.ifEmpty { listOf("—") }.forEach { Text(it, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+            lines.ifEmpty { listOf("—") }.forEach { Text(it, color = ink, fontSize = TextSize.xs, fontWeight = FontWeight.Bold, maxLines = 1) }
         }
     }
 }
@@ -308,11 +309,11 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt, interactive: Boolean = tru
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Oggi, ora per ora", color = c.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+            Text("Oggi, ora per ora", color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
             if (view.zoom > 1.01f) {
                 Text(
-                    "Tutto il giorno", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { view.reset() }.padding(horizontal = 6.dp, vertical = 2.dp),
+                    "Tutto il giorno", color = c.accent, fontSize = TextSize.xs, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.clip(Round.s).clickable { view.reset() }.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
         }
@@ -322,7 +323,7 @@ fun TimelineCard(place: Place, f: Forecast, fmt: Fmt, interactive: Boolean = tru
         ).joinToString(", ")
         Text(
             "Alle ${fmt.time(now)}" + if (nowText.isEmpty()) "" else ": $nowText",
-            color = c.inkDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = c.inkDim, fontSize = TextSize.xs, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         val chartH = (96 + steps.size * 28).dp
         Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(chartH).then(zoomTouch)) {
@@ -468,20 +469,20 @@ fun HourPill(
     val c = LocalAppColors.current
     val (bg, ink) = if (code != null) dayColors(code, c.dark, isDay) else c.card2 to c.ink
     Column(
-        Modifier.width(PILL_W).clip(RoundedCornerShape(18.dp)).background(bg)
-            .border(2.dp, if (first) c.ink else Color.Transparent, RoundedCornerShape(18.dp))
+        Modifier.width(PILL_W).clip(Round.m).background(bg)
+            .border(2.dp, if (first) c.ink else Color.Transparent, Round.m)
             .padding(vertical = 10.dp, horizontal = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(label, color = ink, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(label, color = ink, fontSize = TextSize.xs, fontWeight = FontWeight.Bold, maxLines = 1)
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { graphic() }
         Box(contentAlignment = Alignment.Center) {
-            Text(" ", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text(" ", fontSize = TextSize.l, fontWeight = FontWeight.ExtraBold)
             FitText(value, ink, valueSize, FontWeight.ExtraBold)
         }
         FitText(line1, ink.copy(alpha = 0.85f), 12, FontWeight.Normal)
-        FitText(line2, ink, 10, FontWeight.Normal)
+        FitText(line2, ink, 12, FontWeight.Normal)
     }
 }
 
@@ -611,6 +612,7 @@ private fun Modifier.pickX(count: Int, onPick: (Float) -> Unit): Modifier = this
 @Composable
 fun GraphCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
     val c = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
     val hours = f.hours.take(25)
     if (hours.size < 2) return
     val temps = hours.map { fmt.tempValue(it.temp) }
@@ -618,19 +620,22 @@ fun GraphCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
     val hi = temps.filter { it.ok() }.maxOrNull() ?: 1.0
     // ora toccata o trascinata (resta fino al prossimo tocco)
     var sel by remember(f.fetchedAt) { mutableStateOf<Int?>(null) }
-    val touch = if (interactive) Modifier.pickX(temps.size) { x -> sel = (x * (temps.size - 1)).roundToInt().coerceIn(0, temps.size - 1) } else Modifier
+    val touch = if (interactive) Modifier.pickX(temps.size) { x ->
+        val i = (x * (temps.size - 1)).roundToInt().coerceIn(0, temps.size - 1)
+        if (i != sel) { sel = i; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    } else Modifier
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CardTitle("Temperatura nelle prossime 24 ore") }
             val i = sel
-            if (i != null) Text("${if (i == 0) "Ora" else fmt.hourLabel(hours[i].time)} · ${fmt.temp(hours[i].temp)}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            else Text("scorri per i valori", color = c.inkDim, fontSize = 12.sp)
+            if (i != null) Text("${if (i == 0) "Ora" else fmt.hourLabel(hours[i].time)} · ${fmt.temp(hours[i].temp)}", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
+            else Text("scorri per i valori", color = c.inkDim, fontSize = TextSize.xs)
         }
         Spacer(Modifier.height(12.dp))
         Row {
             Column(Modifier.height(100.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text("${hi.roundToInt()}°", color = c.inkDim, fontSize = 12.sp)
-                Text("${lo.roundToInt()}°", color = c.inkDim, fontSize = 12.sp)
+                Text("${hi.roundToInt()}°", color = c.inkDim, fontSize = TextSize.xs)
+                Text("${lo.roundToInt()}°", color = c.inkDim, fontSize = TextSize.xs)
             }
             Gap(8)
             Canvas(Modifier.weight(1f).height(100.dp).then(touch)) {
@@ -672,7 +677,7 @@ fun GraphCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().padding(start = 30.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf(0, 6, 12, 18, 24).forEach { idx ->
-                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = 12.sp)
+                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = TextSize.xs)
             }
         }
     }
@@ -681,6 +686,7 @@ fun GraphCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
 @Composable
 fun RainChartCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
     val c = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
     val hours = f.hours.take(24)
     if (hours.size < 2) return
     val maxMm = hours.rainScale()
@@ -690,23 +696,26 @@ fun RainChartCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
     val probCol = Color(0xFF64B5F6)
     val mmCol = Color(0xFF1E88E5)
     var sel by remember(f.fetchedAt) { mutableStateOf<Int?>(null) }
-    val touch = if (interactive) Modifier.pickX(hours.size) { x -> sel = (x * hours.size).toInt().coerceIn(0, hours.size - 1) } else Modifier
+    val touch = if (interactive) Modifier.pickX(hours.size) { x ->
+        val i = (x * hours.size).toInt().coerceIn(0, hours.size - 1)
+        if (i != sel) { sel = i; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    } else Modifier
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) { CardTitle("Pioggia nelle prossime 24 ore") }
             val i = sel
             if (i != null) {
                 val h = hours[i]
-                Text("${if (i == 0) "Ora" else fmt.hourLabel(h.time)} · ${fmt.rain(h.precip.orZero())}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("${if (i == 0) "Ora" else fmt.hourLabel(h.time)} · ${fmt.rain(h.precip.orZero())}", color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
                 if (h.precipProb.ok()) {
-                    Text(" · ", color = c.inkDim, fontSize = 14.sp)
-                    Text("${h.precipProb.roundToInt()}%", color = probCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(" · ", color = c.inkDim, fontSize = TextSize.s)
+                    Text("${h.precipProb.roundToInt()}%", color = probCol, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
                 }
             } else {
-                Text(fmt.rain(total), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(fmt.rain(total), color = c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
                 if (maxProb != null) {
-                    Text(" · ", color = c.inkDim, fontSize = 14.sp)
-                    Text("${maxProb.roundToInt()}%", color = probCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(" · ", color = c.inkDim, fontSize = TextSize.s)
+                    Text("${maxProb.roundToInt()}%", color = probCol, fontSize = TextSize.s, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -714,9 +723,9 @@ fun RainChartCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
         Row {
             // scala dei mm a sinistra
             Column(Modifier.height(110.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt.rain(maxMm), color = mmCol, fontSize = 11.sp)
-                Text(fmt.rain(maxMm / 2), color = mmCol, fontSize = 11.sp)
-                Text("0", color = mmCol, fontSize = 11.sp)
+                Text(fmt.rain(maxMm), color = mmCol, fontSize = TextSize.xs)
+                Text(fmt.rain(maxMm / 2), color = mmCol, fontSize = TextSize.xs)
+                Text("0", color = mmCol, fontSize = TextSize.xs)
             }
             Gap(6)
             Canvas(Modifier.weight(1f).height(110.dp).then(touch)) {
@@ -757,26 +766,26 @@ fun RainChartCard(f: Forecast, fmt: Fmt, interactive: Boolean = true) {
                 Gap(6)
                 // scala della probabilità a destra
                 Column(Modifier.height(110.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
-                    Text("100%", color = probCol, fontSize = 11.sp)
-                    Text("50%", color = probCol, fontSize = 11.sp)
-                    Text("0%", color = probCol, fontSize = 11.sp)
+                    Text("100%", color = probCol, fontSize = TextSize.xs)
+                    Text("50%", color = probCol, fontSize = TextSize.xs)
+                    Text("0%", color = probCol, fontSize = TextSize.xs)
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().padding(start = 34.dp, end = if (hasProb) 34.dp else 0.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             listOf(0, 6, 12, 18, 23).forEach { idx ->
-                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = 12.sp)
+                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = TextSize.xs)
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(mmCol))
-            Gap(6); Text("Millimetri", color = c.inkDim, fontSize = 11.sp)
+            Box(Modifier.size(10.dp).clip(Round.xs).background(mmCol))
+            Gap(6); Text("Millimetri", color = c.inkDim, fontSize = TextSize.xs)
             if (hasProb) {
                 Gap(14)
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(probCol.copy(alpha = 0.6f)))
-                Gap(6); Text("Probabilità", color = c.inkDim, fontSize = 11.sp)
+                Box(Modifier.size(10.dp).clip(Round.xs).background(probCol.copy(alpha = 0.6f)))
+                Gap(6); Text("Probabilità", color = c.inkDim, fontSize = TextSize.xs)
             }
         }
     }
@@ -812,18 +821,18 @@ fun TrendCard(f: Forecast) {
     val trend = trendOf(f.days, f.localNow.toLocalDate())
     if (trend == null) {
         // visibile solo in modifica, per poterlo spostare
-        CardBox { Text("Tendenza (compare solo quando il tempo sta per cambiare)", color = c.inkDim, fontSize = 14.sp) }
+        CardBox { Text("Tendenza (compare solo quando il tempo sta per cambiare)", color = c.inkDim, fontSize = TextSize.s) }
         return
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1F2B4D)).padding(16.dp),
+        Modifier.fillMaxWidth().clip(Round.l).background(Color(0xFF1F2B4D)).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(if (trend.warmer == null) Icons.Filled.WaterDrop else Icons.Filled.Thermostat, contentDescription = null, tint = Color(0xFF9CC4FF))
         Gap(14)
         Column(Modifier.weight(1f)) {
-            Text(trend.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Text(trend.detail, color = Color(0xFFCDD5EE), fontSize = 13.sp)
+            Text(trend.title, color = Color.White, fontSize = TextSize.m, fontWeight = FontWeight.Bold)
+            Text(trend.detail, color = Color(0xFFCDD5EE), fontSize = TextSize.s)
         }
     }
 }
@@ -840,15 +849,15 @@ fun FakePanel(onChange: () -> Unit) {
             options.forEach { (id, label) ->
                 val sel = id == selected
                 Text(
-                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (sel) c.accentContainer else c.card2)
+                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = TextSize.s, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(Round.m).background(if (sel) c.accentContainer else c.card2)
                         .clickable { onPick(id) }.padding(horizontal = 14.dp, vertical = 8.dp),
                 )
             }
         }
     }
     Column(Modifier.fillMaxWidth().uiCard().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("PROVA · scegli il meteo", color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 16.dp))
+        Text("PROVA · scegli il meteo", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 16.dp))
         Chips(listOf("auto" to "Sequenza") + FakeWeather.scenarios.map { it.id to it.label }, FakeWeather.scenario) { FakeWeather.scenario = it; onChange() }
         Chips(listOf("auto" to "Ora vera", "day" to "Giorno", "night" to "Notte"), FakeWeather.moment) { FakeWeather.moment = it; onChange() }
     }

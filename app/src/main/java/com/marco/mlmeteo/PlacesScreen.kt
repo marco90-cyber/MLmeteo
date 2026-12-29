@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
@@ -62,7 +61,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,7 +92,7 @@ fun PlacesScreen() {
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            shape = RoundedCornerShape(28.dp),
+            shape = Round.l,
             label = { Text("Cerca città o paese") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
@@ -129,7 +127,7 @@ fun PlacesScreen() {
             Gap(8)
             Text(
                 "La campanella indica la località per le allerte. Trascina la maniglia (o tieni premuta la località) per riordinare. Cerca in alto per aggiungere.",
-                color = c.inkDim, fontSize = 13.sp,
+                color = c.inkDim, fontSize = TextSize.s,
             )
         }
     }
@@ -266,7 +264,7 @@ private fun ReorderablePlaces(scroll: ScrollState, mainId: String?) {
                             val sc = 1f + 0.03f * lift
                             scaleX = sc; scaleY = sc
                             shadowElevation = 24f * lift
-                            shape = RoundedCornerShape(24.dp)
+                            shape = Round.l
                             clip = false
                         }
                         .pointerInput(p.id) {
@@ -313,19 +311,19 @@ private fun PlaceCard(p: Place, main: Boolean, handle: Modifier? = null, clickEn
                     Icon(Icons.Filled.Navigation, contentDescription = null, tint = c.accent, modifier = Modifier.size(14.dp).rotate(45f))
                     Gap(4)
                 }
-                Text(p.name, color = c.ink, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(p.name, color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(p.region, color = c.inkDim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.region, color = c.inkDim, fontSize = TextSize.s, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (f != null) {
                 Text(
                     "${conditionText(f.current.code, f.current.isDay)} · ${fmt.temp(f.days.firstOrNull()?.tMax ?: Double.NaN)} / ${fmt.temp(f.days.firstOrNull()?.tMin ?: Double.NaN)}",
-                    color = c.inkDim, fontSize = 13.sp, maxLines = 1,
+                    color = c.inkDim, fontSize = TextSize.s, maxLines = 1,
                 )
             }
         }
         if (f != null) {
             WeatherIcon(f.current.code, f.current.isDay, 32.dp)
-            Text(fmt.temp(f.current.temp), color = c.ink, fontSize = 30.sp, modifier = Modifier.padding(start = 6.dp))
+            Text(fmt.temp(f.current.temp), color = c.ink, fontSize = TextSize.xxl, modifier = Modifier.padding(start = 6.dp))
         }
         if (!p.gps) {
             Column {

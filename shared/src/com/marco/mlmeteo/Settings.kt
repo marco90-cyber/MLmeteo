@@ -87,6 +87,8 @@ data class Settings(
     val nightMinutes: Int = 22 * 60,
     val notifStatus: Boolean = false,
     val quietNight: Boolean = true,
+    /** Avvisi con soglia personale, per codice di [PersonalRule]; quelli mai toccati mancano (= spenti). */
+    val personal: Map<String, RuleState> = emptyMap(),
     val updateFreq: Int = 60,
     val wifiOnly: Boolean = false,
 ) {

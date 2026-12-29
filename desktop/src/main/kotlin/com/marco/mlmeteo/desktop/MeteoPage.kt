@@ -472,22 +472,22 @@ private fun Details(items: List<HomeItem>, place: Place, f: Forecast, fmt: Fmt, 
         } },
         HomeItem.SUN to { m -> SunCard(m, f, fmt) },
         HomeItem.VISIBILITY to { m -> Detail(m, "Visibilità", fmt.visibility(cur.visibility),
-            visibilityText(cur.visibility), "") {} },
+            visibilityText(cur.visibility), "") { VisibilityGauge(Modifier.width(54.dp).height(84.dp), cur.visibility) } },
         HomeItem.MOON to { m -> MoonCard(m, f) },
         HomeItem.POLLEN to { m ->
             val top = AppState.pollen[place.id]?.top()
-            Detail(m, "Polline", top?.first ?: "—", pollenText(top?.second ?: Double.NaN), top?.let { "${it.second.roundToInt()} granuli/m³" } ?: "") {}
+            Detail(m, "Polline", top?.first ?: "—", pollenText(top?.second ?: Double.NaN), top?.let { "${it.second.roundToInt()} granuli/m³" } ?: "") { PollenGauge(Modifier.width(54.dp).height(84.dp), top?.second ?: Double.NaN) }
         },
         HomeItem.SEA to { m ->
             val sea = AppState.marine[place.id]
             val h = sea?.waveHeight ?: Double.NaN
             Detail(m, "Mare", if (h.ok()) String.format(Locale.ITALY, "%.1f m", h) else "—", seaState(h),
-                if (sea != null && sea.seaTemp.ok()) "Acqua ${fmt.temp(sea.seaTemp)}" + (if (sea.wavePeriod.ok()) " · onda ${sea.wavePeriod.roundToInt()} s" else "") else "") {}
+                if (sea != null && sea.seaTemp.ok()) "Acqua ${fmt.temp(sea.seaTemp)}" + (if (sea.wavePeriod.ok()) " · onda ${sea.wavePeriod.roundToInt()} s" else "") else "") { SeaGauge(Modifier.width(54.dp).height(84.dp), h) }
         },
         HomeItem.CONFIDENCE to { m ->
             Detail(m, "Affidabilità", confidenceText(f.confidence),
-                when (f.confidence) { 2 -> "I modelli concordano nelle prossime 48 ore"; 1 -> "Qualche differenza tra i modelli"; else -> "I modelli non concordano: previsione incerta" },
-                if (f.spread.ok()) "Scarto medio ${String.format(Locale.ITALY, "%.1f", f.spread)}°" else "") {}
+                confidenceDetail(f.confidence),
+                if (f.spread.ok()) "Scarto medio ${String.format(Locale.ITALY, "%.1f", f.spread)}°" else "") { ConfidenceGauge(Modifier.width(54.dp).height(84.dp), f.confidence) }
         },
     )
     val cards = items.mapNotNull { all[it] }

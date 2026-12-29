@@ -19,10 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AcUnit
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.BugReport
@@ -36,12 +37,14 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Masks
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Straighten
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -137,7 +141,7 @@ fun SettingsScreen() {
 
         SectionTitle("Notifiche e widget")
         Group {
-            SettingRow("Notifiche", "Allerte, pioggia in arrivo, previsioni del giorno", Icons.Filled.Notifications,
+            SettingRow("Notifiche", "Allerte, avvisi personali, pioggia, previsioni del giorno", Icons.Filled.Notifications,
                 onClick = { Nav.go(Screen.NOTIFICATIONS) }, trailing = { com.marco.mltheme.MLChevron() })
             Divider()
             SettingRow("Widget", "I tuoi widget: modifica località, contenuto e aspetto", Icons.Filled.Widgets, onClick = { Nav.go(Screen.WIDGETS) }, trailing = { com.marco.mltheme.MLChevron() })
@@ -187,7 +191,7 @@ fun AppearanceScreen() {
             ) { v -> AppState.update { it.copy(useWallpaper = v) } }
             Divider()
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Colore manuale", color = c.ink, fontSize = 16.sp)
+                Text("Colore manuale", color = c.ink, fontSize = TextSize.m)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SixColors.forEach { (argb, name) ->
                         val sel = !s.useWallpaper && s.manualColor == argb
@@ -202,7 +206,7 @@ fun AppearanceScreen() {
             }
             Divider()
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Modalità", color = c.ink, fontSize = 16.sp)
+                Text("Modalità", color = c.ink, fontSize = TextSize.m)
                 Segmented(
                     listOf("light" to "Chiaro", "dark" to "Scuro", "auto" to "Auto", "amoled" to "AMOLED"),
                     s.mode,
@@ -252,8 +256,8 @@ fun AppearanceScreen() {
                 pair.forEach { (id, name, desc) ->
                     val sel = s.iconSet == id
                     Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(c.card)
-                            .border(2.dp, if (sel) c.accent else Color.Transparent, RoundedCornerShape(22.dp))
+                        Modifier.weight(1f).clip(Round.m).background(c.card)
+                            .border(2.dp, if (sel) c.accent else Color.Transparent, Round.m)
                             .clickable { AppState.update { it.copy(iconSet = id) } }.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -262,8 +266,8 @@ fun AppearanceScreen() {
                                 WeatherIcon(code, day, 32.dp, set = id)
                             }
                         }
-                        Text(name, color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text(desc, color = c.inkDim, fontSize = 12.sp)
+                        Text(name, color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium)
+                        Text(desc, color = c.inkDim, fontSize = TextSize.xs)
                     }
                 }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -283,7 +287,7 @@ fun HomeItemsScreen() {
     Page("Elementi della Home") {
         // anteprima in piccolo
         CardBox(padding = 12) {
-            Text("Anteprima", color = c.inkDim, fontSize = 12.sp)
+            Text("Anteprima", color = c.inkDim, fontSize = TextSize.xs)
             Spacer(Modifier.height(6.dp))
             val vis = items.filter { s.visible(it) }
             var i = 0
@@ -343,8 +347,8 @@ fun HomeItemsScreen() {
                     Icon(Icons.Filled.DragHandle, contentDescription = "Trascina", tint = c.inkDim,
                         modifier = handle.padding(12.dp).size(24.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(item.title, color = c.ink, fontSize = 16.sp)
-                        if (item.locked) Text("Sempre visibile", color = c.inkDim, fontSize = 12.sp)
+                        Text(item.title, color = c.ink, fontSize = TextSize.m)
+                        if (item.locked) Text("Sempre visibile", color = c.inkDim, fontSize = TextSize.xs)
                     }
                     if (item.locked) {
                         Icon(Icons.Filled.Lock, contentDescription = "Sempre visibile", tint = c.inkDim, modifier = Modifier.padding(end = 12.dp))
@@ -356,7 +360,7 @@ fun HomeItemsScreen() {
                 }
                 if (item == HomeItem.HOURS && item.id !in s.hidden) {
                     Column(Modifier.padding(start = 56.dp, end = 16.dp, bottom = 12.dp)) {
-                        Text("Quanti giorni", color = c.inkDim, fontSize = 13.sp)
+                        Text("Quanti giorni", color = c.inkDim, fontSize = TextSize.s)
                         Spacer(Modifier.height(6.dp))
                         Segmented(listOf("5" to "5", "7" to "7", "10" to "10", "16" to "16"), s.daysCount.toString()) { v ->
                             AppState.update { it.copy(daysCount = v.toInt()) }
@@ -379,11 +383,11 @@ private fun MiniBlock(item: HomeItem, modifier: Modifier) {
         HomeItem.RADAR -> 36; else -> 24
     }
     Box(
-        modifier.height(h.dp).clip(RoundedCornerShape(8.dp))
+        modifier.height(h.dp).clip(Round.xs)
             .background(if (item == HomeItem.MAIN) c.accentContainer else c.card2),
         contentAlignment = Alignment.Center,
     ) {
-        Text(item.title, color = if (item == HomeItem.MAIN) c.onAccentContainer else c.inkDim, fontSize = 10.sp, maxLines = 1)
+        Text(item.title, color = if (item == HomeItem.MAIN) c.onAccentContainer else c.inkDim, fontSize = TextSize.xs, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -450,7 +454,7 @@ fun NotificationsScreen() {
     Page("Notifiche") {
         if (!granted) {
             CardBox {
-                Text("Le notifiche sono disattivate per MLMeteo.", color = LocalAppColors.current.ink, fontSize = 15.sp)
+                Text("Le notifiche sono disattivate per MLMeteo.", color = LocalAppColors.current.ink, fontSize = TextSize.m)
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = { need() }) { Text("Consenti notifiche") }
             }
@@ -499,8 +503,30 @@ fun NotificationsScreen() {
                 AppState.update { it.copy(notifStatus = v) }; if (v) need()
             }
             Divider()
-            SwitchRow("Silenzio notturno", "Dalle 22 alle 7 niente pioggia e allerte gialle o arancioni", checked = s.quietNight) { v ->
+            SwitchRow("Silenzio notturno", "Dalle 22 alle 7 niente pioggia, avvisi personali e allerte gialle o arancioni", checked = s.quietNight) { v ->
                 AppState.update { it.copy(quietNight = v) }
+            }
+        }
+        SectionTitle("Avvisi personali")
+        Hint("Scegli tu la soglia. Ogni avviso guarda le prossime 24 ore e arriva al massimo una volta al giorno.")
+        Group {
+            val fmt = Fmt(s)
+            PersonalRule.entries.forEachIndexed { i, r ->
+                if (i > 0) Divider()
+                val st = s.rule(r)
+                SwitchRow(r.title, r.info, personalIcon(r), checked = st.on) { v ->
+                    AppState.update { it.withRule(r, on = v) }; if (v) need()
+                }
+                if (st.on) {
+                    Divider()
+                    val next = main?.let { p -> AppState.forecasts[p.id]?.let { personalNotice(r, it, AppState.air[p.id], s) } }
+                    SettingRow("Soglia: ${r.thresholdText(st.threshold, fmt)}", next?.title ?: "Adesso non scatterebbe") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StepButton(Icons.Filled.Remove, "Abbassa la soglia", st.threshold > r.range.first) { AppState.update { it.withRule(r, threshold = st.threshold - r.step) } }
+                            StepButton(Icons.Filled.Add, "Alza la soglia", st.threshold < r.range.last) { AppState.update { it.withRule(r, threshold = st.threshold + r.step) } }
+                        }
+                    }
+                }
             }
         }
         Hint("Le notifiche usano l'aggiornamento in background (Impostazioni → Notifiche e widget). Le previsioni del giorno possono arrivare con qualche minuto di ritardo se il telefono è in risparmio energetico.")
@@ -523,6 +549,23 @@ fun NotificationsScreen() {
     }
 }
 
+private fun personalIcon(r: PersonalRule) = when (r) {
+    PersonalRule.FROST -> Icons.Filled.AcUnit
+    PersonalRule.HEAT -> Icons.Filled.Thermostat
+    PersonalRule.GUST -> Icons.Filled.Air
+    PersonalRule.UV -> Icons.Filled.WbSunny
+    PersonalRule.AIR -> Icons.Filled.Masks
+}
+
+@Composable
+private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = LocalAppColors.current
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).background(c.card2).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = label, tint = if (enabled) c.ink else c.inkDim.copy(alpha = 0.4f)) }
+}
+
 // ------------------------------------------------------------------ chiavi API
 
 @Composable
@@ -533,7 +576,7 @@ fun ApiKeysScreen() {
         Sources.keyed.forEach { src ->
             var text by remember(src.id) { mutableStateOf(s.apiKeys[src.id] ?: "") }
             CardBox {
-                Text(src.name, color = LocalAppColors.current.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(src.name, color = LocalAppColors.current.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = text, onValueChange = { text = it.trim() }, singleLine = true,
@@ -586,14 +629,14 @@ fun InfoScreen() {
                     "Allerte: Protezione Civile, MeteoAlarm.\n" +
                     "Mappe: © OpenStreetMap contributors (openstreetmap.org/copyright).\n" +
                     "Ricerca località: Open-Meteo Geocoding (GeoNames), OpenStreetMap Nominatim.",
-                color = LocalAppColors.current.inkDim, fontSize = 13.sp,
+                color = LocalAppColors.current.inkDim, fontSize = TextSize.s,
             )
         }
         SectionTitle("Privacy")
         CardBox {
             Text(
                 "MLMeteo non raccoglie dati. La posizione viene usata solo sul telefono e inviata, arrotondata, ai servizi meteo per scaricare la previsione.",
-                color = LocalAppColors.current.inkDim, fontSize = 13.sp,
+                color = LocalAppColors.current.inkDim, fontSize = TextSize.s,
             )
         }
     }

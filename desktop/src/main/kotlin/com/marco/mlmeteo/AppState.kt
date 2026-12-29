@@ -49,6 +49,7 @@ object AppState {
     /** Allerte già notificate, previsioni del giorno già mandate (fascia -> data) e ultima "pioggia in arrivo": restano tra un avvio e l'altro. */
     private val notifiedAlerts = LinkedHashSet<String>()
     private val sentDigests = HashMap<String, String>()
+    private val sentPersonal = LinkedHashSet<String>()
     private var rainSentAt = 0L
     private var rainCheckedAt = 0L
 
@@ -161,6 +162,10 @@ object AppState {
             sentDigests[slot] = today
             out += "${p.name} · $title" to text
         }
+        if (!quietNow(settings)) forecasts[p.id]?.let { f ->
+            personalNotices(f, air[p.id], settings, sentPersonal).forEach { sentPersonal += it.key; out += "${it.title} · ${p.name}" to it.text }
+            while (sentPersonal.size > 50) sentPersonal.remove(sentPersonal.first())
+        }
         val t = System.currentTimeMillis()
         if (settings.notifRain && !quietNow(settings) && !FakeWeather.isFake(p) && t - rainSentAt > 3 * 3600_000L && t - rainCheckedAt > 15 * 60_000L) {
             rainCheckedAt = t
@@ -216,7 +221,7 @@ object AppState {
             .put("notifRain", s.notifRain).put("updateFreq", s.updateFreq).put("radarModel", s.radarModel)
             .put("mapBrightness", s.mapBrightness).put("icon2iHours", s.icon2iHours).put("showLightning", s.showLightning)
             .put("weatherColors", s.weatherColors).put("weatherTint", s.weatherTint).put("clothingTips", s.clothingTips)
-            .put("rainDisplay", s.rainDisplay).put("quietNight", s.quietNight).put("homeEdited", s.homeOrder != DefaultHomeOrder)
+            .put("rainDisplay", s.rainDisplay).put("quietNight", s.quietNight).put("personal", personalToText(s.personal)).put("sentPersonal", JSONArray(sentPersonal.toList())).put("homeEdited", s.homeOrder != DefaultHomeOrder)
             .put("fakeScenario", FakeWeather.scenario).put("fakeMoment", FakeWeather.moment)
             .put("digests", JSONObject().apply {
                 DigestSlots.forEach { (slot, _) -> put(slot, JSONObject().put("on", digestOn(s, slot)).put("at", digestMinutes(s, slot))) }
@@ -273,12 +278,14 @@ object AppState {
                 clothingTips = o.optBoolean("clothingTips", d.clothingTips),
                 rainDisplay = o.optString("rainDisplay", d.rainDisplay),
                 quietNight = o.optBoolean("quietNight", d.quietNight),
+                personal = personalFromText(o.optString("personal", "")),
             )
             o.optJSONObject("digests")?.let { j ->
                 DigestSlots.forEach { (slot, _) -> j.optJSONObject(slot)?.let { settings = settings.withDigest(slot, it.optBoolean("on", true), it.optInt("at", digestMinutes(d, slot))) } }
             }
             FakeWeather.scenario = o.optString("fakeScenario", "auto")
             FakeWeather.moment = o.optString("fakeMoment", "auto")
+            strings(o, "sentPersonal")?.let { sentPersonal += it }
             strings(o, "notifiedAlerts")?.let { notifiedAlerts += it }
             o.optJSONObject("sentDigests")?.let { j -> j.keys().forEach { sentDigests[it] = j.getString(it) } }
             rainSentAt = o.optLong("rainSentAt", 0L)

@@ -110,14 +110,16 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
             } catch (e: Exception) { AppLog.e("Background: previsione ${p.name} non riuscita", e) }
         }
         // allerte e qualità dell'aria per i widget, radar per il widget radar
+        var mainAir: AirQuality? = null
         for (p in places.filter { it.id in wanted }) {
             try { WidgetStore.saveAlertLevel(ctx, p.id, AlertsRepo.forPlace(p, f = ForecastStore.load(ctx, p.id), s = s)) } catch (e: Exception) { }
-            try { WeatherRepo.airQuality(p)?.let { WidgetStore.saveAir(ctx, p.id, it.aqi) } } catch (e: Exception) { }
+            try { WeatherRepo.airQuality(p)?.let { WidgetStore.saveAir(ctx, p.id, it.aqi); if (p.id == main.id) mainAir = it } } catch (e: Exception) { }
         }
         try { RadarWidgetData.prepare(ctx) } catch (e: Exception) { AppLog.w("Widget radar: ${e.message}") }
         Widgets.refreshDone(ctx)
         Widgets.updateAll(ctx)
         if (s.notifAlerts) try { Notify.alerts(ctx, main, AlertsRepo.forPlace(main, force = true, f = ForecastStore.load(ctx, main.id), s = s), s) } catch (e: Exception) { }
+        ForecastStore.load(ctx, main.id)?.let { Notify.personal(ctx, main, it, mainAir, s) }
         if (s.notifRain) try { Notify.rainSoon(ctx, main, s) } catch (e: Exception) { }
         return Result.success()
     }
@@ -148,16 +150,19 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 object Notify {
     private const val CH_ALERTS = "allerte"
     private const val CH_RAIN = "pioggia"
+    private const val CH_PERSONAL = "personali"
     private const val CH_MORNING = "mattino"
     private const val CH_STATUS = "temperatura"
     private const val ID_STATUS = 1
     private const val ID_RAIN = 2
     private const val ID_MORNING = 3
+    private const val ID_PERSONAL = 100
 
     fun createChannels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, "Allerte meteo", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_RAIN, "Pioggia in arrivo", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_PERSONAL, "Avvisi personali", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_MORNING, "Previsioni del giorno", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Temperatura nella barra di stato", NotificationManager.IMPORTANCE_LOW).apply {
             setShowBadge(false)
@@ -200,6 +205,28 @@ object Notify {
             sent += a.id
         }
         sp.edit().putStringSet("alerts", sent.toList().takeLast(200).toSet()).apply()
+    }
+
+    /** Avvisi con le soglie scelte dall'utente: ognuno al massimo una volta al giorno. */
+    fun personal(ctx: Context, p: Place, f: Forecast, air: AirQuality?, s: Settings) {
+        // senza permesso non si segnano come mandati: arriveranno quando le notifiche saranno attive
+        if (quietNow(s) || !canPost(ctx)) return
+        val sp = ctx.getSharedPreferences("mlmeteo_notif", Context.MODE_PRIVATE)
+        val sent = (sp.getString("personal", "") ?: "").split(',').filter { it.isNotEmpty() }
+        val list = personalNotices(f, air, s, sent)
+        if (list.isEmpty()) return
+        for (a in list) {
+            val n = NotificationCompat.Builder(ctx, CH_PERSONAL)
+                .setSmallIcon(R.drawable.ic_notify)
+                .setContentTitle("${a.title} · ${p.name}")
+                .setContentText(a.text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(a.text))
+                .setContentIntent(openApp(ctx))
+                .setAutoCancel(true)
+                .build()
+            post(ctx, ID_PERSONAL + a.rule.ordinal, n)
+        }
+        sp.edit().putString("personal", (sent + list.map { it.key }).takeLast(50).joinToString(",")).apply()
     }
 
     /** "Pioggia tra X minuti" con i dati ogni 15 minuti; al massimo una volta ogni 3 ore. */

@@ -29,18 +29,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,7 +63,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
 /**
@@ -131,15 +129,15 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
             }
             Column(Modifier.weight(1f)) {
                 Text(when (kind) { WidgetKind.WEATHER -> "Widget MLMeteo"; WidgetKind.MINI -> "Widget Mini"; WidgetKind.RADAR -> "Widget Radar"; WidgetKind.RAIN -> "Widget Pioggia" },
-                    color = c.ink, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                Text("Passo ${step + 1} di ${steps.size} · ${steps[step].title}", color = c.inkDim, fontSize = 13.sp)
+                    color = c.ink, fontSize = TextSize.l, fontWeight = FontWeight.Medium)
+                Text("Passo ${step + 1} di ${steps.size} · ${steps[step].title}", color = c.inkDim, fontSize = TextSize.s)
             }
         }
         // --- anteprima dal vivo (su uno sfondo finto, così si vede la trasparenza)
         val place = Widgets.placeFor(ctx, id, cfg)
         val bmp = remember(cfg, size, place?.id) { Widgets.render(ctx, kind, cfg, place, size.first, size.second).bitmap.asImageBitmap() }
         Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(28.dp))
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(Round.l)
                 .background(Brush.linearGradient(listOf(c.accent.copy(alpha = 0.55f), Color(0xFF3A6073), Color(0xFF16222A))))
                 .padding(16.dp),
             contentAlignment = Alignment.Center,
@@ -154,7 +152,7 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
             }
         }
         Text("Se non c'è spazio, le parti in fondo si nascondono: allarga il widget per vederle.",
-            color = c.inkDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            color = c.inkDim, fontSize = TextSize.xs, modifier = Modifier.padding(horizontal = 20.dp))
         // indicatore dei passaggi
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
             steps.indices.forEach { i ->
@@ -179,15 +177,15 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
         }
         // --- pulsanti
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (step > 0) TextButton(onClick = { step-- }) { Text("Indietro", color = c.inkDim, fontSize = 15.sp) }
+            if (step > 0) TextButton(onClick = { step-- }) { Text("Indietro", color = c.inkDim, fontSize = TextSize.m) }
             Spacer(Modifier.weight(1f))
             val last = step == steps.lastIndex
             Box(
-                Modifier.clip(RoundedCornerShape(24.dp)).background(c.accent)
+                Modifier.clip(Round.l).background(c.accent)
                     .clickable { if (last) onDone(cfg) else step++ }
                     .padding(horizontal = 28.dp, vertical = 12.dp),
             ) {
-                Text(if (last) "Fatto" else "Avanti", color = if (c.dark) Color(0xFF16151C) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(if (last) "Fatto" else "Avanti", color = if (c.dark) Color(0xFF16151C) else Color.White, fontSize = TextSize.m, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -211,8 +209,8 @@ private fun PlaceStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
                 Icon(icon, null, tint = c.accent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(name, color = c.ink, fontSize = 16.sp)
-                    if (sub.isNotBlank()) Text(sub, color = c.inkDim, fontSize = 13.sp)
+                    Text(name, color = c.ink, fontSize = TextSize.m)
+                    if (sub.isNotBlank()) Text(sub, color = c.inkDim, fontSize = TextSize.s)
                 }
             }
         }
@@ -252,11 +250,11 @@ private fun ExtrasStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(label, color = c.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(label, color = c.ink, fontSize = TextSize.m, modifier = Modifier.weight(1f))
                 Box(
-                    Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
+                    Modifier.size(24.dp).clip(Round.xs)
                         .background(if (on) c.accent else Color.Transparent)
-                        .border(2.dp, if (on) c.accent else c.outline, RoundedCornerShape(7.dp)),
+                        .border(2.dp, if (on) c.accent else c.outline, Round.xs),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (on) Icon(Icons.Filled.Check, null, tint = if (c.dark) Color(0xFF16151C) else Color.White, modifier = Modifier.size(18.dp))
@@ -288,8 +286,8 @@ private fun SizeStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
         val v = cfg.sizes[key] ?: (if (key.startsWith("current")) cfg.sizes["current"] else null) ?: 100
         CardBox {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = c.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text("$v%", color = c.inkDim, fontSize = 14.sp)
+                Text(label, color = c.ink, fontSize = TextSize.m, modifier = Modifier.weight(1f))
+                Text("$v%", color = c.inkDim, fontSize = TextSize.s)
             }
             Slider(
                 value = v.toFloat(), valueRange = 50f..200f,
@@ -310,14 +308,14 @@ private fun LookStep(cfg: WidgetCfg, kind: WidgetKind, set: (WidgetCfg) -> Unit)
         SectionTitle("Sfondo")
         CardBox {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Opacità", color = c.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Text("${cfg.opacity}%", color = c.inkDim, fontSize = 14.sp)
+                Text("Opacità", color = c.ink, fontSize = TextSize.m, modifier = Modifier.weight(1f))
+                Text("${cfg.opacity}%", color = c.inkDim, fontSize = TextSize.s)
             }
             Slider(
                 value = cfg.opacity.toFloat(), onValueChange = { set(cfg.copy(opacity = (it / 5).roundToInt() * 5)) }, valueRange = 0f..100f,
                 colors = SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
             )
-            Text("Con lo sfondo trasparente il testo prende un'ombra per restare leggibile.", color = c.inkDim, fontSize = 12.sp)
+            Text("Con lo sfondo trasparente il testo prende un'ombra per restare leggibile.", color = c.inkDim, fontSize = TextSize.xs)
         }
     }
     SectionTitle("Colori")
@@ -340,8 +338,8 @@ private fun LookStep(cfg: WidgetCfg, kind: WidgetKind, set: (WidgetCfg) -> Unit)
     SectionTitle("Angoli")
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Arrotondamento", color = c.ink, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text(if (cfg.corner == 0) "Squadrati" else "${cfg.corner} dp", color = c.inkDim, fontSize = 14.sp)
+            Text("Arrotondamento", color = c.ink, fontSize = TextSize.m, modifier = Modifier.weight(1f))
+            Text(if (cfg.corner == 0) "Squadrati" else "${cfg.corner} dp", color = c.inkDim, fontSize = TextSize.s)
         }
         Slider(
             value = cfg.corner.toFloat(), onValueChange = { set(cfg.copy(corner = (it / 2).roundToInt() * 2)) }, valueRange = 0f..40f,
@@ -380,7 +378,7 @@ fun WidgetsScreen() {
     Page("Widget") {
         Hint("Per aggiungerne uno: tieni premuto sulla schermata Home → Widget → MLMeteo. Si apre la procedura guidata.")
         if (list.isEmpty()) {
-            CardBox { Text("Non hai widget di MLMeteo attivi.", color = c.inkDim, fontSize = 14.sp) }
+            CardBox { Text("Non hai widget di MLMeteo attivi.", color = c.inkDim, fontSize = TextSize.s) }
         } else {
             SectionTitle("I tuoi widget")
             Group {

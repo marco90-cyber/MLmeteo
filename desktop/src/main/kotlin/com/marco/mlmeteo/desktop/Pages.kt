@@ -406,7 +406,21 @@ private fun NotifSettings() {
             Toggle(on) { v -> AppState.update { it.withDigest(slot, on = v) } }
         }
     }
-    SetRow("Silenzio notturno", "Dalle 22 alle 7 niente pioggia e allerte gialle o arancioni") { Toggle(s.quietNight) { v -> AppState.update { it.copy(quietNight = v) } } }
+    Text("Avvisi personali", color = LocalAppColors.current.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+    val main = AppState.mainPlace()
+    PersonalRule.entries.forEach { r ->
+        val st = s.rule(r)
+        val next = main?.let { p -> AppState.forecasts[p.id]?.let { personalNotice(r, it, AppState.air[p.id], s) } }
+        SetRow(r.title, if (st.on) next?.title ?: "Adesso non scatterebbe" else r.info) {
+            if (st.on) {
+                IconButton(onClick = { AppState.update { it.withRule(r, threshold = st.threshold - r.step) } }) { Icon(Icons.Outlined.Remove, "Abbassa la soglia", tint = LocalAppColors.current.inkDim) }
+                Text(r.thresholdText(st.threshold, Fmt(s)), color = LocalAppColors.current.ink, fontSize = 14.sp)
+                IconButton(onClick = { AppState.update { it.withRule(r, threshold = st.threshold + r.step) } }) { Icon(Icons.Outlined.Add, "Alza la soglia", tint = LocalAppColors.current.inkDim) }
+            }
+            Toggle(st.on) { v -> AppState.update { it.withRule(r, on = v) } }
+        }
+    }
+    SetRow("Silenzio notturno", "Dalle 22 alle 7 niente pioggia, avvisi personali e allerte gialle o arancioni") { Toggle(s.quietNight) { v -> AppState.update { it.copy(quietNight = v) } } }
     Text("Le notifiche arrivano finché MLMeteo è aperta, anche solo nell'area di notifica.", color = LocalAppColors.current.inkDim, fontSize = 12.sp)
 }
 

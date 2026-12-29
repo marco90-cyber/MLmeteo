@@ -92,6 +92,7 @@ object Prefs {
             nightMinutes = p.getInt("nightMinutes", d.nightMinutes),
             notifStatus = p.getBoolean("notifStatus", d.notifStatus),
             quietNight = p.getBoolean("quietNight", d.quietNight),
+            personal = personalFromText(p.getString("personal", "") ?: ""),
             updateFreq = p.getInt("updateFreq", d.updateFreq),
             wifiOnly = p.getBoolean("wifiOnly", d.wifiOnly),
         )
@@ -153,6 +154,7 @@ object Prefs {
             .putBoolean("notifNight", s.notifNight).putInt("nightMinutes", s.nightMinutes)
             .putBoolean("notifStatus", s.notifStatus)
             .putBoolean("quietNight", s.quietNight)
+            .putString("personal", personalToText(s.personal))
             .putInt("updateFreq", s.updateFreq)
             .putBoolean("wifiOnly", s.wifiOnly)
             .apply()
