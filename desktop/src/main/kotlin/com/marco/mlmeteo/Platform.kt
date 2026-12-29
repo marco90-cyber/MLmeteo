@@ -41,5 +41,8 @@ fun currentPlace(): Place? = AppState.selected()
 fun androidx.compose.ui.Modifier.wheelZoom(onSteps: (Float) -> Unit): androidx.compose.ui.Modifier =
     this.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Scroll) { e ->
         val d = e.changes.firstOrNull()?.scrollDelta?.y ?: 0f
-        if (d != 0f) onSteps(d)
+        if (d != 0f) {
+            onSteps(d)
+            e.changes.forEach { it.consume() } // la pagina sotto non deve scorrere insieme
+        }
     }

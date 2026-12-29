@@ -242,7 +242,7 @@ private fun Toggle(v: Boolean, on: (Boolean) -> Unit) {
 private fun LookSettings() {
     val c = LocalAppColors.current
     val s = AppState.settings
-    SetRow("Stile dell'interfaccia", UiStyles.firstOrNull { it.first == s.uiStyle }?.third) {
+    SetRow("Stile dell'interfaccia", if (s.weatherColors) "Con \"Colori dal meteo\" acceso cambiano solo angoli e bordi" else UiStyles.firstOrNull { it.first == s.uiStyle }?.third) {
         Tabs(UiStyles.map { it.first to it.second }, s.uiStyle) { v -> AppState.update { it.copy(uiStyle = v) } }
     }
     SetRow("Modalità") {
