@@ -112,7 +112,7 @@ object DpcRadar {
 
     /** L'immagine di un istante preciso, o null se l'archivio non ce l'ha. */
     internal suspend fun frameAt(time: Long): Frame? = withContext(Dispatchers.IO) {
-        try { downloadTif(time)?.let { Frame(time, quantize(decodeTiff(it), mapping), false) } } catch (e: Exception) { null }
+        try { downloadTif(time)?.let { Frame(time, quantize(decodeTiff(it), mapping), false) } } catch (e: Exception) { Log.d("Radar delle ${localDateTime(time)}: ${e.message}"); null }
     }
 
     /** Solo l'ultima immagine del radar (per il widget). */

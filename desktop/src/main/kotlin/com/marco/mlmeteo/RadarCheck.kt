@@ -134,6 +134,7 @@ object RadarCheck {
     suspend fun run(): Unit = coroutineScope {
         val last = DpcRadar.lastTime()
         val scores = LinkedHashMap<String, Map<Int, Score>>()
+        try { println("RADAR carica " + DpcRadar.load { _, _ -> }.size) } catch (e: Throwable) { println("RADAR carica $e") }
         println("RADAR archivio " + listOf(0, 60, 130, 180, 360, 720, 1440, 2160, 2880, 4320, 7200, 10080, 20160, 43200).map { m ->
             async { val f = DpcRadar.frameAt(last - m * 60_000L); "-${m / 60}h=" + if (f == null) "manca" else "%.2f%%".format(f.q.count { (it.toInt() and 0xFF) in 21..254 } * 100.0 / f.q.count { it != DpcRadar.NODATA }.coerceAtLeast(1)) }
         }.awaitAll().joinToString(" "))
