@@ -1,5 +1,36 @@
 package com.marco.mlmeteo
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import java.time.LocalDateTime
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -106,10 +137,11 @@ enum class MapLayer(val label: String, val unit: String) {
 
     val stops: List<Pair<Double, Color>>
         get() = when (this) {
+            // verde sempre più scuro, poi giallo, arancione e rosso
             RAIN -> listOf(
-                0.1 to Color(0x009BE7FF), 0.2 to Color(0xAA9BE7FF), 0.5 to Color(0xCC00C8FF), 1.0 to Color(0xDD0096FF),
-                2.0 to Color(0xDD00B400), 5.0 to Color(0xEE00E600), 10.0 to Color(0xEEFFFF00), 20.0 to Color(0xEEFF9600),
-                40.0 to Color(0xEEFF0000), 70.0 to Color(0xEEC800FF),
+                0.1 to Color(0x0096E68C), 0.2 to Color(0xBB96E68C), 0.5 to Color(0xD85FD565), 1.0 to Color(0xE636B64C),
+                2.5 to Color(0xEE1F8C3A), 6.0 to Color(0xF2105A24), 10.0 to Color(0xF2F7EF45), 20.0 to Color(0xF2FF9A1F),
+                40.0 to Color(0xF2F23A26), 70.0 to Color(0xF2B0128C),
             )
             TEMP -> listOf(
                 -15.0 to Color(0xAA5E35B1), -5.0 to Color(0xAA3F51B5), 0.0 to Color(0xAA42A5F5), 10.0 to Color(0xAA66BB6A),
@@ -228,7 +260,7 @@ object DpcCache {
 /** Dati di un modello già pronti da disegnare. */
 class HiRes(
     val run: String,
-    val times: List<java.time.LocalDateTime>,
+    val times: List<LocalDateTime>,
     val north: Double, val south: Double, val west: Double, val east: Double,
     val render: (Int, MapLayer) -> ImageBitmap?,
     val wind: ((Int, Double, Double) -> Pair<Float, Float>?)?,
@@ -256,7 +288,7 @@ fun modelCovers(model: String, lat: Double, lon: Double): Boolean = when (model)
 }
 
 suspend fun loadHiRes(model: String, layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): HiRes = when (model) {
-    "multi" -> MultiMap.load(progress).toHiRes(MapLayer.RAIN)
+    "multi" -> MultiMap.load(progress)
     "iconeu" -> IconEu.m.load(layer, hours, progress).toHiRes(layer)
     "icond2" -> IconD2.m.load(layer, hours.coerceAtMost(48), progress).toHiRes(layer)
     "ecmwf" -> Ecmwf.load(layer, hours, progress).toHiRes(layer)
@@ -305,18 +337,21 @@ fun modelMaxHours(model: String) = when (model) {
 
 // ------------------------------------------------------------------ schermata Radar
 
-@Composable
-private fun FloatBox(modifier: Modifier = Modifier, shape: androidx.compose.ui.graphics.Shape = Round.l, content: @Composable () -> Unit) {
-    val c = LocalAppColors.current
-    Box(modifier.shadow(6.dp, shape).clip(shape).background(c.card)) { content() }
+/** Scheda "Radar" (osservato) o uno strato della previsione. */
+private val AllLayers: List<MapLayer> = MapLayer.entries.filter { l -> MapModels.any { l in layersFor(it.first) } }
+
+/** Il modello scelto, se ha lo strato [layer]; altrimenti il più dettagliato che ce l'ha e copre la zona. */
+private fun modelFor(layer: MapLayer, chosen: String, place: Place?): String {
+    if (layer in layersFor(chosen)) return chosen
+    val able = listOf("icon2i", "wrf", "icond2", "iconeu", "ecmwf", "gfs").filter { layer in layersFor(it) }
+    return able.firstOrNull { place == null || modelCovers(it, place.lat, place.lon) } ?: able.first()
 }
 
 @Composable
 private fun MapButton(icon: ImageVector, label: String, active: Boolean = false, onClick: () -> Unit) {
     val c = LocalAppColors.current
     Box(
-        Modifier.size(48.dp).shadow(6.dp, CircleShape).clip(CircleShape)
-            .background(if (active) c.accentContainer else c.card).clickable(onClick = onClick),
+        Modifier.size(46.dp).clip(CircleShape).background(if (active) c.accentContainer else c.card.copy(alpha = 0.82f)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = label, tint = if (active) c.onAccentContainer else c.ink) }
 }
@@ -325,11 +360,104 @@ private fun MapButton(icon: ImageVector, label: String, active: Boolean = false,
 private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     val c = LocalAppColors.current
     Box(
-        Modifier.clip(Round.m)
-            .background(if (selected) c.accentContainer else c.card2)
+        Modifier.clip(Round.m).background(if (selected) c.accentContainer else c.card2)
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
         Text(text, color = if (selected) c.onAccentContainer else c.ink, fontSize = TextSize.s, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Scheda in basso: testo maiuscolo e riga sotto quella aperta. */
+@Composable
+private fun MapTab(text: String, selected: Boolean, onClick: () -> Unit) {
+    val c = LocalAppColors.current
+    Box(Modifier.height(46.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(
+            text.uppercase(Locale.ITALY), color = if (selected) c.ink else c.inkDim, fontSize = TextSize.s, maxLines = 1,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        if (selected) Box(Modifier.matchParentSize()) { Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(c.accent)) }
+    }
+}
+
+/**
+ * Linea del tempo: le tacche scorrono sotto il segno fisso al centro. Si trascina o si tocca un punto.
+ * Le tacche delle ore intere sono più alte e hanno l'orario.
+ */
+@Composable
+private fun TimeRuler(times: List<LocalDateTime>, index: Int, fmt: Fmt, modifier: Modifier, onPick: (Int) -> Unit) {
+    val c = LocalAppColors.current
+    val haptic = LocalHapticFeedback.current
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val dense = times.size > 1 && java.time.Duration.between(times[0], times[1]).toMinutes() < 60
+    val cell = with(density) { (if (dense) 24.dp else 58.dp).toPx() }
+    val last = times.lastIndex
+    // durante il trascinamento comanda il dito, altrimenti l'indice (con uno scorrimento morbido)
+    var drag by remember(times) { mutableStateOf<Float?>(null) }
+    val follow by animateFloatAsState(index.toFloat(), tween(220), label = "tempo")
+    val pick by rememberUpdatedState(onPick)
+    val current by rememberUpdatedState(index)
+    fun go(i: Int) { val k = i.coerceIn(0, last); if (k != current) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); pick(k) } }
+    Canvas(
+        modifier.clipToBounds()
+            .semantics { contentDescription = "Orario della mappa" }
+            .draggable(
+                rememberDraggableState { d ->
+                    val p = ((drag ?: current.toFloat()) - d / cell).coerceIn(0f, last.toFloat())
+                    drag = p
+                    go(p.roundToInt())
+                },
+                Orientation.Horizontal,
+                onDragStarted = { drag = current.toFloat() },
+                onDragStopped = { drag = null },
+            )
+            .pointerInput(times, cell) { detectTapGestures { o -> go((current + (o.x - size.width / 2f) / cell).roundToInt()) } },
+    ) {
+        val pos = drag ?: follow
+        val mid = size.width / 2
+        val d = density.density
+        val bottom = size.height - 4 * d
+        for (i in times.indices) {
+            val x = mid + (i - pos) * cell
+            if (x < -60 * d || x > size.width + 60 * d) continue
+            val t = times[i]
+            val full = t.minute == 0
+            val tall = if (full) 24 * d else 13 * d
+            drawLine(if (i == index) c.accent else if (full) c.ink else c.inkDim, Offset(x, bottom - tall), Offset(x, bottom), (if (i == index) 3f else 2f) * d, StrokeCap.Round)
+            if (full) {
+                val l = measurer.measure(AnnotatedString(fmt.hourLabel(t)), TextStyle(color = if (i == index) c.ink else c.inkDim, fontSize = TextSize.xs))
+                drawText(l, topLeft = Offset(x - l.size.width / 2f, bottom - 28 * d - l.size.height))
+            }
+        }
+        // segno fisso del momento mostrato
+        drawPath(Path().apply { moveTo(mid - 9 * d, 0f); lineTo(mid + 9 * d, 0f); lineTo(mid, 9 * d); close() }, c.accent)
+    }
+}
+
+/** Colori del radar osservato, per la sua legenda. */
+private val ObservedStops = listOf(
+    Color(0xFF9BE7FF), Color(0xFF00C8FF), Color(0xFF0096FF), Color(0xFF00B400), Color(0xFF00E600),
+    Color(0xFFFFFF00), Color(0xFFFF9600), Color(0xFFFF0000), Color(0xFFC800FF),
+)
+
+/** Legenda appoggiata sulla mappa: per la pioggia a parole, per il resto con i valori. */
+@Composable
+private fun MapLegend(layer: MapLayer?, modifier: Modifier) {
+    val colors = if (layer == null) ObservedStops else layer.stops.map { it.second.copy(alpha = 1f) }.let { if (layer == MapLayer.RAIN) it.drop(1) else it }
+    val labels = if (layer == null || layer == MapLayer.RAIN) listOf("Debole", "Moderata", "Forte", "Molto forte") else {
+        val st = layer.stops
+        fun num(v: Double) = if (v != 0.0 && kotlin.math.abs(v) < 1) v.toString().replace('.', ',') else "${v.roundToInt()}"
+        listOf(num(st.first().first), num(st[st.size / 2].first), "${num(st.last().first)} ${layer.unit}")
+    }
+    Row(
+        modifier.clip(Round.m).background(Brush.horizontalGradient(colors)).padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        labels.forEach {
+            Text(it, color = Color.White, fontSize = TextSize.xs, fontWeight = FontWeight.Bold, maxLines = 1,
+                style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.85f), blurRadius = 5f)))
+        }
     }
 }
 
@@ -337,15 +465,18 @@ private fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
 fun RadarScreen() {
     val c = LocalAppColors.current
     val s = AppState.settings
+    val fmt = Fmt(s)
     val scope = rememberCoroutineScope()
     val place = currentPlace()
-    // il radar osservato è solo quello della Protezione Civile; "Previsione" mostra le mappe dei modelli
-    var autoForecast by remember { mutableStateOf(false) }
-    val mode = if (autoForecast) RadarMode.MODEL else RadarMode.DPC
+    // scheda aperta: null = radar osservato della Protezione Civile, altrimenti uno strato della previsione
+    var tab by remember { mutableStateOf<MapLayer?>(null) }
+    val mode = if (tab == null) RadarMode.DPC else RadarMode.MODEL
+    val layer = tab ?: MapLayer.RAIN
+    val model = modelFor(layer, s.radarModel, place)
     val state = remember { MapState(place?.lat ?: 42.0, place?.lon ?: 12.5, 6.0) }
     var playing by remember { mutableStateOf(false) }
     var phase by remember { mutableFloatStateOf(0f) }
-    var showSources by remember { mutableStateOf(false) }
+    var showOptions by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
 
     // --- radar Protezione Civile
@@ -362,10 +493,6 @@ fun RadarScreen() {
     }
 
     // --- previsione
-    var layer by remember { mutableStateOf(MapLayer.RAIN) }
-    val model = s.radarModel
-    if (layer !in layersFor(model)) layer = MapLayer.RAIN
-
     var hd by remember { mutableStateOf<HiRes?>(null) }
     var hdIndex by remember { mutableIntStateOf(0) }
     var hdLoading by remember { mutableStateOf(false) }
@@ -373,9 +500,8 @@ fun RadarScreen() {
     var hdError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(mode, model, layer, s.icon2iHours, reload) {
         if (mode != RadarMode.MODEL) return@LaunchedEffect
-        if (layer !in layersFor(model)) { layer = MapLayer.RAIN; return@LaunchedEffect }
         val cached = HiResCache.get(model, layer, s.icon2iHours)
-        if (cached != null) { hd = cached; hdIndex = hdIndex.coerceIn(0, (cached.times.size - 1).coerceAtLeast(0)); hdLoading = false; return@LaunchedEffect }
+        if (cached != null) { hd = cached; hdIndex = hdIndex.coerceIn(0, (cached.times.size - 1).coerceAtLeast(0)); hdError = null; hdLoading = false; return@LaunchedEffect }
         hdLoading = true
         hdError = null
         hd = null
@@ -384,8 +510,8 @@ fun RadarScreen() {
         try {
             val d = loadHiRes(model, layer, s.icon2iHours) { done, total -> hdProgress = "Scarico $name $done/$total…" }
             HiResCache.put(model, layer, s.icon2iHours, d)
-            hd = d
             hdIndex = 0
+            hd = d
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // cambiato strato o modello: il nuovo caricamento è già partito, non è un errore
         } catch (e: Exception) {
@@ -394,18 +520,33 @@ fun RadarScreen() {
         hdLoading = false
         hdProgress = ""
     }
-    val hdImages = remember(hd, layer) { LruCache<Int, ImageBitmap>(3) }
-    fun hdImage(k: Int): ImageBitmap? {
-        val d = hd ?: return null
-        return hdImages.get(k) ?: d.render(k, layer)?.also { hdImages.put(k, it) }
+    // le immagini si preparano fuori dallo schermo: quella mostrata, poi la successiva. Intanto resta la precedente
+    val hdImages = remember(hd, layer) { LruCache<Int, ImageBitmap>(4) }
+    val hdLast = remember(hd, layer) { arrayOfNulls<ImageBitmap>(1) }
+    var hdReady by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hd, layer, hdIndex) {
+        val d = hd ?: return@LaunchedEffect
+        if (d.times.isEmpty()) return@LaunchedEffect
+        for (k in listOf(hdIndex.coerceIn(0, d.times.size - 1), (hdIndex + 1) % d.times.size)) {
+            if (hdImages.get(k) != null) continue
+            val img = withContext(Dispatchers.Default) { try { d.render(k, layer) } catch (e: OutOfMemoryError) { null } } ?: continue
+            hdImages.put(k, img)
+            hdReady++
+        }
     }
 
     // --- animazione con dissolvenza
-    LaunchedEffect(playing, mode, model) {
+    LaunchedEffect(playing, mode, hd, hdImages) {
         phase = 0f
         while (playing) {
+            if (mode == RadarMode.MODEL) {
+                // aspetta (al massimo 3 secondi) che la prossima immagine sia pronta
+                val n = hd?.times?.size ?: 0
+                var wait = 0
+                while (n > 0 && hdImages.get((hdIndex + 1) % n) == null && wait++ < 60) delay(50)
+            }
             for (k in 1..8) {
-                delay(if (mode == RadarMode.MODEL) 60 else 80)
+                delay(if (mode == RadarMode.MODEL) 45 else 80)
                 phase = k / 8f
             }
             when (mode) {
@@ -418,286 +559,216 @@ fun RadarScreen() {
 
     // --- fulmini (solo radar)
     val lightningTime: Instant? = when (mode) {
-        RadarMode.DPC -> dpc?.getOrNull(dpcIndex)?.takeIf { !it.forecast && dpcIndex != dpc?.indexOfLast { f -> !f.forecast } }
+        RadarMode.DPC -> dpc?.getOrNull(dpcIndex)?.takeIf { !it.forecast && dpcIndex != dpc.indexOfLast { f -> !f.forecast } }
             ?.let { Instant.ofEpochMilli(it.time) }
         else -> null
     }
     val showLightning = s.showLightning && mode == RadarMode.DPC && dpc?.getOrNull(dpcIndex)?.forecast != true
 
     val layers = buildList {
-        add(baseLayer(c.dark, AppState.settings.mapBrightness / 100f))
+        add(baseLayer(c.dark, s.mapBrightness / 100f))
         if (showLightning) add(lightningLayer(lightningTime))
     }
 
-    Box(Modifier.fillMaxSize().background(c.bg)) {
-        TileMap(state, layers, maxZoom = 11.0) { project, world ->
-            when (mode) {
-                RadarMode.DPC -> {
-                    val a = dpcImage(dpcIndex)
-                    val nextIdx = dpc?.let { if (it.isEmpty()) -1 else (dpcIndex + 1) % it.size } ?: -1
-                    val b = if (phase > 0f) dpcImage(nextIdx) else null
-                    if (a != null) drawRaster(project, a, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, if (b != null) 1f - phase else 1f)
-                    if (b != null) drawRaster(project, b, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, phase)
-                }
-                RadarMode.MODEL -> {
-                    val d = hd
-                    if (d != null && d.times.isNotEmpty()) {
-                        val n = d.times.size
-                        val a = hdImage(hdIndex.coerceIn(0, n - 1))
-                        val b = if (phase > 0f) hdImage((hdIndex + 1) % n) else null
-                        if (a != null) drawRaster(project, a, d.north, d.south, d.west, d.east, if (b != null) 1f - phase else 1f)
-                        if (b != null) drawRaster(project, b, d.north, d.south, d.west, d.east, phase)
-                        // frecce del vento su una griglia dello schermo
-                        val windFn = d.wind
-                        if (windFn != null) {
-                            val stepPx = 56.dp.toPx()
-                            val len = 18.dp.toPx()
-                            val col = if (c.dark) Color.White.copy(alpha = 0.85f) else Color(0xDD1C1B21)
-                            var sy = stepPx / 2
-                            while (sy < size.height) {
-                                var sx = stepPx / 2
-                                while (sx < size.width) {
-                                    val lat = yToLat(state.y + (sy - size.height / 2) / world)
-                                    val lon = xToLon(state.x + (sx - size.width / 2) / world)
-                                    val w = windFn(hdIndex.coerceIn(0, n - 1), lat, lon)
-                                    if (w != null) {
-                                        val (uu, vv) = w
-                                        val sp = sqrt(uu * uu + vv * vv)
-                                        if (sp > 2f) {
-                                            val dx = uu / sp; val dy = -vv / sp
-                                            val tail = Offset(sx - dx * len / 2, sy - dy * len / 2)
-                                            val tip = Offset(sx + dx * len / 2, sy + dy * len / 2)
-                                            drawLine(col, tail, tip, 2.dp.toPx(), cap = StrokeCap.Round)
-                                            val hx = -dx * 6.dp.toPx(); val hy = -dy * 6.dp.toPx()
-                                            drawLine(col, tip, Offset(tip.x + hx - hy * 0.6f, tip.y + hy + hx * 0.6f), 2.dp.toPx(), cap = StrokeCap.Round)
-                                            drawLine(col, tip, Offset(tip.x + hx + hy * 0.6f, tip.y + hy - hx * 0.6f), 2.dp.toPx(), cap = StrokeCap.Round)
-                                        }
-                                    }
-                                    sx += stepPx
-                                }
-                                sy += stepPx
-                            }
-                        }
-                    }
-                }
-            }
-            if (place != null) {
-                val p = project(place.lat, place.lon)
-                drawCircle(Color.White, 8.dp.toPx(), p)
-                drawCircle(c.accent, 6.dp.toPx(), p)
-            }
-        }
-
-        // ---------------- barra in alto
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                MapButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") { radarBack() }
-                FloatBox(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(place?.name ?: "Radar", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium, maxLines = 1)
-                        Text(
-                            when {
-                                mode == RadarMode.DPC -> "Radar Protezione Civile + previsto 60 min"
-                                model == "multi" -> "Media pesata di " + MultiMap.lastUsed.ifEmpty { listOf("4 modelli") }.joinToString(", ") +
-                                    (if (MultiMap.lastMissing.isNotEmpty()) " (manca ${MultiMap.lastMissing.joinToString(", ")})" else "")
-                                model == "wrf" -> "Previsione WRF (1,5 km)"
-                                model == "gfs" -> "Previsione GFS HD (0,25°)"
-                                model == "iconeu" -> "Previsione ICON-EU (6,5 km)"
-                                model == "icond2" -> "Previsione ICON-D2 (2,2 km)"
-                                model == "ecmwf" -> "Previsione ECMWF HD (0,1°)"
-                                else -> "Previsione ICON-2I (2,2 km)"
-                            },
-                            color = c.inkDim, fontSize = TextSize.xs, maxLines = 1,
-                        )
-                    }
-                }
-                MapButton(Icons.Filled.Brightness6, "Luminosità della mappa", active = showSources) { showSources = !showSources }
-            }
-            FloatBox(Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally), Round.m) {
-                Segmented(listOf("obs" to "Radar", "fc" to "Previsione"), if (autoForecast) "fc" else "obs") {
-                    autoForecast = it == "fc"; playing = false
-                }
-            }
-        }
-
-        // ---------------- pulsanti laterali
-        Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            MapButton(Icons.Filled.MyLocation, "Centra") {
-                place?.let { state.x = lonToX(it.lon); state.y = latToY(it.lat) }
-            }
-            if (mode != RadarMode.MODEL) {
-                MapButton(Icons.Filled.Bolt, if (s.showLightning) "Nascondi fulmini" else "Mostra fulmini", active = s.showLightning) {
-                    AppState.update { it.copy(showLightning = !it.showLightning) }
-                }
-            }
-        }
-
-        // ---------------- pannello in basso
-        FloatBox(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp),
-        ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                if (mode == RadarMode.MODEL) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MapModels.forEach { (id, label) ->
-                            Pill(label, model == id) { playing = false; AppState.update { it.copy(radarModel = id) } }
-                        }
-                        val opts = listOf(6, 12, 24, 48, 72).filter { it <= modelMaxHours(model) }
-                        val next = opts.firstOrNull { it > s.icon2iHours } ?: opts.first()
-                        Pill("+${minOf(s.icon2iHours, modelMaxHours(model))} h", false) { playing = false; AppState.update { it.copy(icon2iHours = next) } }
-                    }
-                    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        layersFor(model).forEach { l ->
-                            Pill(l.label, layer == l) { playing = false; layer = l }
-                        }
-                    }
-                }
-                var label = ""
-                var future = false
-                var count = 0
-                var index = 0
-                var busy = false
+    Column(Modifier.fillMaxSize().background(c.card)) {
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
+            TileMap(state, layers, maxZoom = 11.0) { project, world ->
                 when (mode) {
+                    RadarMode.DPC -> {
+                        val a = dpcImage(dpcIndex)
+                        val nextIdx = dpc?.let { if (it.isEmpty()) -1 else (dpcIndex + 1) % it.size } ?: -1
+                        val b = if (phase > 0f) dpcImage(nextIdx) else null
+                        if (a != null) drawRaster(project, a, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, if (b != null) 1f - phase else 1f)
+                        if (b != null) drawRaster(project, b, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, phase)
+                    }
                     RadarMode.MODEL -> {
                         val d = hd
-                        count = d?.times?.size ?: 0
-                        index = hdIndex
-                        busy = hdLoading
-                        label = when {
-                            hdLoading -> hdProgress.ifBlank { "Scarico i dati…" }
-                            hdError != null -> "Errore: $hdError"
-                            d != null && count > 0 -> d.times[hdIndex.coerceIn(0, count - 1)]
-                                .format(DateTimeFormatter.ofPattern("EEE d · HH:mm", Locale.ITALY)).replaceFirstChar { it.uppercase() } +
-                                " · corsa ${d.run.substring(8)}:00 UTC"
-                            else -> ""
-                        }
-                        val covers = place == null || modelCovers(model, place.lat, place.lon)
-                        if (!covers && !hdLoading) label = if (model == "icond2") "ICON-D2 copre solo il Nord Italia: scegli un altro modello"
-                            else "Questo modello non copre la zona: scegli GFS HD"
-                    }
-                    RadarMode.DPC -> {
-                        val l = dpc
-                        count = l?.size ?: 0
-                        index = dpcIndex
-                        busy = !fake && DpcCache.loading
-                        val f = l?.getOrNull(dpcIndex)
-                        future = f?.forecast == true
-                        val at = f?.let { localDateTime(it.time).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY)) + if (it.forecast) " · previsto" else "" }
-                        label = when {
-                            fake && at != null -> "PROVA · $at"
-                            DpcCache.loading -> DpcCache.progress.ifBlank { "Scarico il radar…" }
-                            DpcCache.error != null -> "Errore: ${DpcCache.error}"
-                            at != null -> at + if (l?.indexOfLast { !it.forecast } == dpcIndex) " · ultimo dato" else ""
-                            else -> ""
+                        if (d != null && d.times.isNotEmpty() && hdReady >= 0) {
+                            val n = d.times.size
+                            val a = hdImages.get(hdIndex.coerceIn(0, n - 1))?.also { hdLast[0] = it } ?: hdLast[0]
+                            val b = if (phase > 0f) hdImages.get((hdIndex + 1) % n) else null
+                            if (a != null) drawRaster(project, a, d.north, d.south, d.west, d.east, if (b != null) 1f - phase else 1f)
+                            if (b != null) drawRaster(project, b, d.north, d.south, d.west, d.east, phase)
+                            val windFn = d.wind
+                            if (windFn != null) drawWind(state, world, c.dark) { lat, lon -> windFn(hdIndex.coerceIn(0, n - 1), lat, lon) }
                         }
                     }
                 }
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(c.accentContainer).clickable { playing = !playing },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (playing) "Pausa" else "Riproduci",
-                            tint = c.onAccentContainer)
-                    }
-                    Gap(12)
-                    Text(
-                        label, color = if (future) c.accent else c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium,
-                        maxLines = 2, modifier = Modifier.weight(1f),
-                    )
-                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Gap(8)
-                    Box(
-                        Modifier.size(44.dp).clip(CircleShape).background(c.card2).clickable {
-                            playing = false
-                            Tiles.clearFailed()
-                            when (mode) {
-                                RadarMode.DPC -> if (!fake) scope.launch { DpcCache.ensure(force = true) }
-                                RadarMode.MODEL -> { HiResCache.clear(); reload++ }
-                            }
-                        },
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.Refresh, contentDescription = "Ricarica", tint = c.ink) }
+                if (place != null) {
+                    val p = project(place.lat, place.lon)
+                    drawCircle(Color.Black.copy(alpha = 0.75f), 10.dp.toPx(), p)
+                    drawCircle(c.accent, 7.5.dp.toPx(), p)
                 }
-                if (count > 1) {
-                    Slider(
-                        value = index.coerceIn(0, count - 1).toFloat(),
-                        onValueChange = { v ->
-                            playing = false
-                            val r = v.roundToInt()
-                            when (mode) {
-                                RadarMode.MODEL -> hdIndex = r
-                                RadarMode.DPC -> dpcIndex = r
-                            }
-                        },
-                        valueRange = 0f..(count - 1).toFloat(),
-                    )
-                }
-                Legend(if (mode == RadarMode.MODEL) layer else MapLayer.RAIN, mode == RadarMode.MODEL)
-                if (showLightning) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Bolt, contentDescription = null, tint = Color(0xFFFFB300), modifier = Modifier.size(14.dp))
-                        Text(" Fulmini dal satellite: zone colpite negli ultimi minuti", color = c.inkDim, fontSize = TextSize.xs)
-                    }
-                }
-                Text(
-                    "© OpenStreetMap contributors · " + when {
-                        mode == RadarMode.DPC -> "Radar: Dipartimento della Protezione Civile"
-                        model == "wrf" -> "WRF: ItaliaMeteo"
-                        model == "multi" -> "Multimodello: ItaliaMeteo / ARPAE, Deutscher Wetterdienst, ECMWF (CC-BY 4.0)"
-                        model == "gfs" -> "GFS: NOAA"
-                        model == "iconeu" || model == "icond2" -> "ICON: Deutscher Wetterdienst"
-                        model == "ecmwf" -> "ECMWF open data (CC-BY 4.0)"
-                        else -> "ICON-2I: ItaliaMeteo / ARPAE"
-                    } + if (showLightning) " · Fulmini: © EUMETSAT" else "",
-                    color = c.inkDim, fontSize = TextSize.xs,
-                )
             }
+
+            // ---------------- in alto: indietro, opzioni, ricarica
+            Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MapButton(Icons.AutoMirrored.Filled.ArrowBack, "Indietro") { radarBack() }
+                Spacer(Modifier.weight(1f))
+                MapButton(Icons.Filled.Refresh, "Ricarica") {
+                    playing = false
+                    Tiles.clearFailed()
+                    when (mode) {
+                        RadarMode.DPC -> if (!fake) scope.launch { DpcCache.ensure(force = true) }
+                        RadarMode.MODEL -> { HiResCache.clear(); reload++ }
+                    }
+                }
+                MapButton(Icons.Filled.Layers, "Modello e aspetto della mappa", active = showOptions) { showOptions = !showOptions }
+            }
+
+            // ---------------- in basso a destra: posizione, fulmini, legenda
+            Column(Modifier.align(Alignment.BottomEnd).padding(10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (mode == RadarMode.DPC) {
+                    MapButton(Icons.Filled.Bolt, if (s.showLightning) "Nascondi fulmini" else "Mostra fulmini", active = s.showLightning) {
+                        AppState.update { it.copy(showLightning = !it.showLightning) }
+                    }
+                }
+                MapButton(Icons.Filled.MyLocation, "Centra") { place?.let { state.x = lonToX(it.lon); state.y = latToY(it.lat) } }
+                MapLegend(if (mode == RadarMode.DPC) null else layer, Modifier.width(260.dp))
+            }
+            Text(
+                "© OpenStreetMap", color = c.ink, fontSize = TextSize.xs,
+                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(Round.xs).background(c.card.copy(alpha = 0.7f)).padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (showOptions) MapOptions(model, layer.takeIf { mode == RadarMode.MODEL }, showLightning, Modifier.align(Alignment.TopCenter)) { playing = false }
         }
 
-        // ---------------- luminosità della mappa: pannello sottile sopra la mappa (niente finestra a tutto schermo),
-        // così mentre muovi il cursore si vede subito l'effetto sulla mappa
-        if (showSources) {
-            FloatBox(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 150.dp, start = 24.dp, end = 24.dp).fillMaxWidth(),
-                Round.m,
+        // ---------------- pannello in basso: schede, orario, linea del tempo, fonte
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            MapTab("Radar", tab == null) { playing = false; tab = null }
+            AllLayers.forEach { l -> MapTab(l.label, tab == l) { if (tab != l) { playing = false; tab = l } } }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.outline))
+
+        val times: List<LocalDateTime> = when (mode) {
+            RadarMode.MODEL -> hd?.times.orEmpty()
+            RadarMode.DPC -> remember(dpc) { dpc.orEmpty().map { localDateTime(it.time) } }
+        }
+        val index = (if (mode == RadarMode.MODEL) hdIndex else dpcIndex).coerceIn(0, (times.size - 1).coerceAtLeast(0))
+        val future = mode == RadarMode.DPC && dpc?.getOrNull(index)?.forecast == true
+        val busy = if (mode == RadarMode.MODEL) hdLoading else !fake && DpcCache.loading
+        val covers = mode == RadarMode.DPC || place == null || modelCovers(model, place.lat, place.lon)
+        val title = when {
+            mode == RadarMode.MODEL && hdLoading -> hdProgress.ifBlank { "Scarico i dati…" }
+            mode == RadarMode.MODEL && hdError != null -> "Errore: $hdError"
+            !covers -> if (model == "icond2") "ICON-D2 copre solo il Nord Italia: scegli un altro modello" else "Questo modello non copre la zona: scegli GFS HD"
+            mode == RadarMode.DPC && busy -> DpcCache.progress.ifBlank { "Scarico il radar…" }
+            mode == RadarMode.DPC && !fake && DpcCache.error != null -> "Errore: ${DpcCache.error}"
+            times.isEmpty() -> ""
+            else -> (if (fake) "PROVA · " else "") + times[index].format(DateTimeFormatter.ofPattern("EEE", Locale.ITALY)).uppercase(Locale.ITALY) + ", " + fmt.time(times[index]) +
+                (if (future) " · previsto" else if (mode == RadarMode.DPC && dpc?.indexOfLast { !it.forecast } == index) " · ultimo dato" else "")
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 24.dp).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = if (future) c.accent else c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium, maxLines = 2)
+            if (busy) { Gap(10); CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).border(3.dp, if (times.size > 1) c.ink else c.inkDim, CircleShape).clickable(enabled = times.size > 1) { playing = !playing },
+                contentAlignment = Alignment.Center,
             ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Brightness6, contentDescription = null, tint = c.ink, modifier = Modifier.size(22.dp))
-                    Gap(8)
-                    Slider(
-                        value = s.mapBrightness.toFloat(),
-                        onValueChange = { v -> AppState.update { it.copy(mapBrightness = (v / 5).roundToInt() * 5) } },
-                        valueRange = 30f..100f,
-                        modifier = Modifier.weight(1f),
-                        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
-                    )
-                    Gap(8)
-                    Text("${s.mapBrightness}%", color = c.inkDim, fontSize = TextSize.s)
-                }
+                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, contentDescription = if (playing) "Pausa" else "Riproduci",
+                    tint = if (times.size > 1) c.ink else c.inkDim, modifier = Modifier.size(30.dp))
             }
+            Gap(8)
+            if (times.size > 1) TimeRuler(times, index, fmt, Modifier.weight(1f).height(66.dp)) { i ->
+                playing = false
+                if (mode == RadarMode.MODEL) hdIndex = i else dpcIndex = i
+            } else Spacer(Modifier.weight(1f).height(66.dp))
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable { showOptions = !showOptions }.padding(top = 10.dp, bottom = 10.dp).navigationBarsPadding().padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                (if (mode == RadarMode.DPC) "Radar Protezione Civile + previsto 60 min" else MapModels.first { it.first == model }.second).uppercase(Locale.ITALY),
+                color = c.inkDim, fontSize = TextSize.s, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+            )
+            Gap(6)
+            Icon(Icons.Filled.Settings, contentDescription = "Opzioni della mappa", tint = c.inkDim, modifier = Modifier.size(18.dp))
         }
     }
 }
 
+/** Opzioni sopra la mappa (che resta visibile): modello, ore, luminosità e fonti. */
 @Composable
-private fun Legend(layer: MapLayer, forecast: Boolean) {
+private fun MapOptions(model: String, layer: MapLayer?, lightning: Boolean, modifier: Modifier, stop: () -> Unit) {
     val c = LocalAppColors.current
-    val stops = layer.stops
-    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (forecast) "${layer.label} (${layer.unit})" else "Pioggia", color = c.ink, fontSize = TextSize.xs)
-        Gap(8)
-        Canvas(Modifier.weight(1f).height(10.dp)) {
-            drawRoundRect(
-                Brush.horizontalGradient(stops.drop(1).map { it.second.copy(alpha = 1f) }),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
-            )
+    val s = AppState.settings
+    Column(
+        modifier.statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 64.dp).widthIn(max = 560.dp).fillMaxWidth()
+            .shadow(6.dp, Round.m).clip(Round.m).background(c.card).pointerInput(Unit) { detectTapGestures { } }.padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (layer != null) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MapModels.filter { layer in layersFor(it.first) }.forEach { (id, label) ->
+                    Pill(label, model == id) { stop(); AppState.update { it.copy(radarModel = id) } }
+                }
+            }
+            if (model != "multi") Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val opts = listOf(6, 12, 24, 48, 72).filter { it <= modelMaxHours(model) }
+                opts.forEach { h -> Pill("$h h", minOf(s.icon2iHours, modelMaxHours(model)) == h) { stop(); AppState.update { it.copy(icon2iHours = h) } } }
+            }
         }
-        Gap(8)
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Brightness6, contentDescription = "Luminosità della mappa", tint = c.ink, modifier = Modifier.size(22.dp))
+            Gap(8)
+            Slider(
+                value = s.mapBrightness.toFloat(),
+                onValueChange = { v -> AppState.update { it.copy(mapBrightness = (v / 5).roundToInt() * 5) } },
+                valueRange = 30f..100f,
+                modifier = Modifier.weight(1f),
+                colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = c.accent, activeTrackColor = c.accent),
+            )
+            Gap(8)
+            Text("${s.mapBrightness}%", color = c.inkDim, fontSize = TextSize.s)
+        }
         Text(
-            if (forecast) "${stops.first().first.let { if (it < 1) it.toString().replace('.', ',') else it.roundToInt().toString() }}–${stops.last().first.roundToInt()}"
-            else "debole → forte",
-            color = c.ink, fontSize = TextSize.xs,
+            when {
+                layer == null -> "Radar: Dipartimento della Protezione Civile" + if (lightning) " · Fulmini dal satellite, zone colpite negli ultimi minuti: © EUMETSAT" else ""
+                model == "multi" -> "Ogni quarto d'ora, da " + MultiMap.lastUsed.ifEmpty { listOf("più modelli") }.joinToString(", ") +
+                    (if (MultiMap.lastMissing.isNotEmpty()) " (manca ${MultiMap.lastMissing.joinToString(", ")})" else "") +
+                    " · Dati: ItaliaMeteo / ARPAE, Deutscher Wetterdienst, ECMWF (CC-BY 4.0)"
+                model == "wrf" -> "WRF 1,5 km: ItaliaMeteo"
+                model == "gfs" -> "GFS 0,25°: NOAA"
+                model == "iconeu" -> "ICON-EU 6,5 km: Deutscher Wetterdienst"
+                model == "icond2" -> "ICON-D2 2,2 km: Deutscher Wetterdienst"
+                model == "ecmwf" -> "ECMWF 0,1°: dati aperti (CC-BY 4.0)"
+                else -> "ICON-2I 2,2 km: ItaliaMeteo / ARPAE"
+            } + " · Mappa: © OpenStreetMap contributors",
+            color = c.inkDim, fontSize = TextSize.xs, modifier = Modifier.padding(horizontal = 14.dp),
         )
+    }
+}
+
+/** Frecce del vento su una griglia dello schermo; [at] dà le due componenti del vento nel punto. */
+private fun DrawScope.drawWind(state: MapState, world: Double, dark: Boolean, at: (Double, Double) -> Pair<Float, Float>?) {
+    val stepPx = 56.dp.toPx()
+    val len = 18.dp.toPx()
+    val col = if (dark) Color.White.copy(alpha = 0.85f) else Color(0xDD1C1B21)
+    var sy = stepPx / 2
+    while (sy < size.height) {
+        var sx = stepPx / 2
+        while (sx < size.width) {
+            val lat = yToLat(state.y + (sy - size.height / 2) / world)
+            val lon = xToLon(state.x + (sx - size.width / 2) / world)
+            val w = at(lat, lon)
+            if (w != null) {
+                val (uu, vv) = w
+                val sp = sqrt(uu * uu + vv * vv)
+                if (sp > 2f) {
+                    val dx = uu / sp; val dy = -vv / sp
+                    val tail = Offset(sx - dx * len / 2, sy - dy * len / 2)
+                    val tip = Offset(sx + dx * len / 2, sy + dy * len / 2)
+                    drawLine(col, tail, tip, 2.dp.toPx(), cap = StrokeCap.Round)
+                    val hx = -dx * 6.dp.toPx(); val hy = -dy * 6.dp.toPx()
+                    drawLine(col, tip, Offset(tip.x + hx - hy * 0.6f, tip.y + hy + hx * 0.6f), 2.dp.toPx(), cap = StrokeCap.Round)
+                    drawLine(col, tip, Offset(tip.x + hx + hy * 0.6f, tip.y + hy - hx * 0.6f), 2.dp.toPx(), cap = StrokeCap.Round)
+                }
+            }
+            sx += stepPx
+        }
+        sy += stepPx
     }
 }

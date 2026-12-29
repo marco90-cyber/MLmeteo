@@ -127,8 +127,8 @@ class GridData(
     fun toHiRes(layer: MapLayer) = HiRes(run, times, grid.north, grid.south, grid.west, grid.east, render = ::render, wind = windFn(layer))
 }
 
-/** Area ritagliata dai modelli europei/globali (Italia e mari vicini). */
-private const val CROP_S = 34.0
+/** Area ritagliata dai modelli europei/globali (Italia, mari vicini, Tunisia e costa libica). */
+private const val CROP_S = 31.0
 private const val CROP_N = 50.0
 private const val CROP_W = 2.0
 private const val CROP_E = 24.0

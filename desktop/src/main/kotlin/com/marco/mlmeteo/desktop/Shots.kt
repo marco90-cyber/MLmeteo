@@ -26,6 +26,7 @@ object Shots {
         openHourly(place); HourlyNav.view = "sky"; shot("ore-cielo", Page.HOURLY, h = 900)
         HourlyNav.view = "list"; shot("ore-elenco", Page.HOURLY, h = 900)
         shot("localita", Page.PLACES, h = 700)
+        shot("radar", Page.RADAR, w = 560, h = 1100)
         for (cat in SetCat.entries) { SettingsNav.cat = cat; shot("impostazioni-${cat.name.lowercase()}", Page.SETTINGS, h = 1300) }
         AppState.addPlace(FakeWeather.place); delay(3000)
         FakeWeather.scenario = "rain"; AppState.refresh(FakeWeather.place, force = true); delay(3000)

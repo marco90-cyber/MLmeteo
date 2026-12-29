@@ -91,6 +91,7 @@ private fun app(args: Array<String>) = application {
             }.joinToString(" ") + " multi=" + MultiMap.lastUsed.joinToString("+")
         }
         println("SELFTEST radar $radar")
+        println("SELFTEST multimodello " + withContext(Dispatchers.Default) { try { MultiCheck.run() } catch (e: Throwable) { "NON-RIUSCITO($e)" } })
         println("SELFTEST chiavi " + withContext(Dispatchers.IO) { if (ApiKeyStore.encrypt("prova 123")?.let { ApiKeyStore.decrypt(it) } == "prova 123") "ok" else "NON-RIUSCITO" })
         println("SELFTEST schermate " + Shots.all())
         repeat(3) { delay(1000); log("radar", it) }
