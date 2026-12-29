@@ -97,7 +97,7 @@ private object OldNowcast {
             cvx[y * cw + x] = field(x * 8 + 4, y * 8 + 4, sx).toFloat()
             cvy[y * cw + x] = field(x * 8 + 4, y * 8 + 4, sy).toFloat()
         }
-        val out = ArrayList<Frame>()
+        val out = ArrayList<DpcRadar.Frame>()
         for (k in 1..(maxMin / stepMin)) {
             val lead = k * stepMin
             val q = ByteArray(W * h)
