@@ -1,23 +1,13 @@
 package com.marco.mlmeteo
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.time.LocalDateTime
-import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
  * GFS (NOAA) a 0,25° scaricato direttamente dai server NOMADS, solo l'area dell'Europa
@@ -29,19 +19,37 @@ object Gfs {
     const val NORTH = 55.0
     const val WEST = -15.0
     const val EAST = 40.0
-    const val STEP = 0.25
-    val NI = ((EAST - WEST) / STEP).roundToInt() + 1
-    val NJ = ((NORTH - SOUTH) / STEP).roundToInt() + 1
-
-    lateinit var cacheDir: File
+    private const val STEP = 0.25
+    private val NI = ((EAST - WEST) / STEP).roundToInt() + 1
+    private val NJ = ((NORTH - SOUTH) / STEP).roundToInt() + 1
 
     val layers = listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD,
         MapLayer.CLOUD_LOW, MapLayer.CLOUD_MID, MapLayer.CLOUD_HIGH, MapLayer.VIS,
         MapLayer.PRESSURE, MapLayer.CAPE, MapLayer.T850, MapLayer.FREEZING, MapLayer.SNOW_DEPTH)
 
-    class Data(val run: String, val times: List<LocalDateTime>, val values: List<FloatArray>, val u: List<FloatArray>? = null, val v: List<FloatArray>? = null)
+    fun contains(lat: Double, lon: Double) = lat in SOUTH..NORTH && lon in WEST..EAST
 
-    private fun url(run: ZonedDateTime, step: Int, variable: String, level: String): String {
+    /** Variabile e livello nei nomi usati da NOMADS ("TMP@850_mb"). */
+    private fun spec(layer: MapLayer): Spec = when (layer) {
+        MapLayer.RAIN -> Spec(listOf("PRATE@surface")) { it * 3600f }
+        MapLayer.TEMP -> Spec(listOf("TMP@2_m_above_ground")) { it - 273.15f }
+        MapLayer.WIND -> Spec(listOf("UGRD@10_m_above_ground", "VGRD@10_m_above_ground")) { it * 3.6f }
+        MapLayer.GUST -> Spec(listOf("GUST@surface")) { it * 3.6f }
+        MapLayer.CLOUD -> Spec(listOf("TCDC@entire_atmosphere"))
+        MapLayer.VIS -> Spec(listOf("VIS@surface")) { it / 1000f }
+        MapLayer.CLOUD_LOW -> Spec(listOf("LCDC@low_cloud_layer"))
+        MapLayer.CLOUD_MID -> Spec(listOf("MCDC@middle_cloud_layer"))
+        MapLayer.CLOUD_HIGH -> Spec(listOf("HCDC@high_cloud_layer"))
+        MapLayer.PRESSURE -> Spec(listOf("PRMSL@mean_sea_level")) { it / 100f }
+        MapLayer.CAPE -> Spec(listOf("CAPE@surface"))
+        MapLayer.T850 -> Spec(listOf("TMP@850_mb")) { it - 273.15f }
+        MapLayer.FREEZING -> Spec(listOf("HGT@0C_isotherm"))
+        MapLayer.SNOW_DEPTH -> Spec(listOf("SNOD@surface")) { it * 100f }
+        else -> throw IOException("Strato non disponibile con GFS")
+    }
+
+    private fun url(run: ZonedDateTime, step: Int, v: String): String {
+        val (variable, level) = v.split('@')
         val d = run.format(DateTimeFormatter.ofPattern("yyyyMMdd"))
         val h = run.format(DateTimeFormatter.ofPattern("HH"))
         return "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25_1hr.pl?dir=%2Fgfs.$d%2F$h%2Fatmos" +
@@ -49,128 +57,31 @@ object Gfs {
             "&subregion=&toplat=$NORTH&leftlon=$WEST&rightlon=$EAST&bottomlat=$SOUTH"
     }
 
+    private fun key(run: ZonedDateTime, step: Int, v: String) = cacheKey(url(run, step, v)) + ".grib"
+
     /** Primo messaggio GRIB del file, decodificato. */
-    private fun field(run: ZonedDateTime, step: Int, variable: String, level: String): FloatArray? {
-        val u = url(run, step, variable, level)
-        val f = File(cacheDir, "gfs/" + cacheKey(u) + ".grib")
-        val bytes = cachedGrib(f) { Net.getBytes(u, 20000, 30000) } ?: return null
-        val len = ByteBuffer.wrap(bytes, 8, 8).order(ByteOrder.BIG_ENDIAN).long.toInt().coerceAtMost(bytes.size)
-        val values = try { Grib.decode(bytes.copyOf(len)).values } catch (e: Exception) { return null }
-        return if (values.size == NI * NJ) values else null
+    private fun field(run: ZonedDateTime, step: Int, v: String): Grib.Field? {
+        val bytes = cachedGrib(File(modelCacheDir, "gfs/" + key(run, step, v))) { Net.getBytes(url(run, step, v), 20000, 30000) } ?: return null
+        val values = try { Grib.decode(Grib.first(bytes)).values } catch (e: Exception) { return null }
+        return if (values.size == NI * NJ) Grib.Field(NI, NJ, SOUTH, WEST, STEP, STEP, values) else null
     }
 
-    private fun cleanCache(keep: Set<String>) {
-        File(cacheDir, "gfs").listFiles()?.forEach { if (it.name !in keep) it.delete() }
-    }
-
-    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): Data = coroutineScope {
-        val vars: List<Pair<String, String>> = when (layer) {
-            MapLayer.RAIN -> listOf("PRATE" to "surface")
-            MapLayer.TEMP -> listOf("TMP" to "2_m_above_ground")
-            MapLayer.WIND -> listOf("UGRD" to "10_m_above_ground", "VGRD" to "10_m_above_ground")
-            MapLayer.GUST -> listOf("GUST" to "surface")
-            MapLayer.CLOUD -> listOf("TCDC" to "entire_atmosphere")
-            MapLayer.VIS -> listOf("VIS" to "surface")
-            MapLayer.CLOUD_LOW -> listOf("LCDC" to "low_cloud_layer")
-            MapLayer.CLOUD_MID -> listOf("MCDC" to "middle_cloud_layer")
-            MapLayer.CLOUD_HIGH -> listOf("HCDC" to "high_cloud_layer")
-            MapLayer.PRESSURE -> listOf("PRMSL" to "mean_sea_level")
-            MapLayer.CAPE -> listOf("CAPE" to "surface")
-            MapLayer.T850 -> listOf("TMP" to "850_mb")
-            MapLayer.FREEZING -> listOf("HGT" to "0C_isotherm")
-            MapLayer.SNOW_DEPTH -> listOf("SNOD" to "surface")
-            else -> throw IOException("Strato non disponibile con GFS")
-        }
-        val nowUtc = ZonedDateTime.now(ZoneOffset.UTC)
+    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData {
+        val sp = spec(layer)
+        val now = ZonedDateTime.now(ZoneOffset.UTC)
         // corse ogni 6 ore, disponibili circa 4 ore dopo
-        var candidate = nowUtc.minusHours(3).withMinute(0).withSecond(0).withNano(0)
-        candidate = candidate.withHour(candidate.hour / 6 * 6)
-        var lastError: Exception? = null
-        repeat(3) {
-            val run = candidate
-            candidate = candidate.minusHours(6)
-            try {
-                val first = (java.time.Duration.between(run, nowUtc).toMinutes() / 60).toInt().coerceAtLeast(0)
-                val steps = ArrayList<Int>()
-                var s = first
-                while (s <= (first + hours).coerceAtMost(120)) {
-                    steps += s
-                    s += if (s < first + 24) 1 else 3
-                }
-                // controlla che la corsa ci sia
-                withContext(Dispatchers.IO) { field(run, steps.first(), vars[0].first, vars[0].second) }
-                    ?: throw IOException("Corsa non ancora disponibile")
-                val total = steps.size * vars.size
-                var done = 0
-                val out = HashMap<String, FloatArray>()
-                val jobs = vars.indices.flatMap { vi -> steps.map { vi to it } }
-                for (chunk in jobs.chunked(4)) {
-                    chunk.map { (vi, st) ->
-                        async(Dispatchers.IO) {
-                            val f = field(run, st, vars[vi].first, vars[vi].second)
-                            synchronized(out) { if (f != null) out["$vi/$st"] = f; done++ }
-                            progress(done, total)
-                        }
-                    }.awaitAll()
-                }
-                val ok = steps.filter { st -> vars.indices.all { out.containsKey("$it/$st") } }
-                if (ok.isEmpty()) throw IOException("GFS non disponibile")
-                withContext(Dispatchers.IO) {
-                    cleanCache(vars.flatMap { (v, l) -> ok.map { st -> cacheKey(url(run, st, v, l)) + ".grib" } }.toSet())
-                }
-                val times = ok.map { run.plusHours(it.toLong()).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime() }
-                val runId = run.format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
-                val data = when (layer) {
-                    MapLayer.RAIN -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] * 3600f } } })
-                    MapLayer.PRESSURE -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] / 100f } } })
-                    MapLayer.SNOW_DEPTH -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] * 100f } } })
-                    MapLayer.TEMP, MapLayer.T850 -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] - 273.15f } } })
-                    MapLayer.WIND -> Data(runId, times, emptyList(),
-                        ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] * 3.6f } } },
-                        ok.map { st -> out["1/$st"]!!.let { a -> FloatArray(a.size) { a[it] * 3.6f } } })
-                    MapLayer.GUST -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] * 3.6f } } })
-                    MapLayer.VIS -> Data(runId, times, ok.map { st -> out["0/$st"]!!.let { a -> FloatArray(a.size) { a[it] / 1000f } } })
-                    else -> Data(runId, times, ok.map { st -> out["0/$st"]!! })
-                }
-                return@coroutineScope data
-            } catch (e: Exception) {
-                lastError = e
+        return firstWorkingRun(lastRuns(now, every = 6, delay = 3, count = 3), "GFS non disponibile") { run ->
+            val first = hoursSince(run, now)
+            val steps = ArrayList<Int>()
+            var s = first
+            while (s <= (first + hours).coerceAtMost(120)) {
+                steps += s
+                s += if (s < first + 24) 1 else 3
             }
+            withContext(Dispatchers.IO) { field(run, steps.first(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
+            loadGrid(run, steps, -1, sp, layer, progress,
+                cleanCache = { need -> keepOnly(File(modelCacheDir, "gfs"), sp.vars.flatMap { v -> need.map { key(run, it, v) } }.toSet()) },
+            ) { st, v -> field(run, st, v) }
         }
-        throw lastError ?: IOException("GFS non disponibile")
-    }
-
-    // ------------------------------------------------------------------ disegno (interpolazione morbida)
-
-    fun sample(values: FloatArray, lat: Double, lon: Double): Float =
-        bilinear(values, NI, NJ, (lon - WEST) / STEP, (lat - SOUTH) / STEP)
-
-    private const val OUT_W = 1100
-    private val OUT_H: Int by lazy {
-        val dx = lonToX(EAST) - lonToX(WEST)
-        val dy = latToY(SOUTH) - latToY(NORTH)
-        (OUT_W * dy / dx).roundToInt()
-    }
-
-    fun render(d: Data, k: Int, layer: MapLayer): ImageBitmap? {
-        val wind = layer == MapLayer.WIND
-        val vals = if (wind) null else d.values.getOrNull(k) ?: return null
-        val us = if (wind) d.u?.getOrNull(k) ?: return null else null
-        val vs = if (wind) d.v?.getOrNull(k) ?: return null else null
-        val h = OUT_H
-        val vv = FloatArray(OUT_W * h)
-        val y0 = latToY(NORTH); val y1 = latToY(SOUTH)
-        val lons = DoubleArray(OUT_W) { i -> WEST + (EAST - WEST) * (i + 0.5) / OUT_W }
-        for (j in 0 until h) {
-            val lat = yToLat(y0 + (j + 0.5) / h * (y1 - y0))
-            for (i in 0 until OUT_W) {
-                vv[j * OUT_W + i] = if (wind) {
-                    val a = sample(us!!, lat, lons[i]); val b = sample(vs!!, lat, lons[i])
-                    sqrt(a * a + b * b)
-                } else sample(vals!!, lat, lons[i])
-            }
-        }
-        val px = Paint.pixels(vv, OUT_W, h, layer)
-        return imageFromPixels(px, OUT_W, h)
     }
 }

@@ -66,18 +66,17 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 private val SkyHeight = 270.dp
 private val StripHeight = 104.dp
@@ -291,7 +290,7 @@ private fun DrawScope.drawSkyTimeline(
     for (i in lo..hi) {
         val h = hours[i]
         val s = skyOf(h.code)
-        val mm = if (h.precip.ok()) h.precip else 0.0
+        val mm = h.precip.orZero()
         val left = x(i - 0.5f)
         when (s) {
             Sky.DRIZZLE, Sky.RAIN, Sky.STORM -> {

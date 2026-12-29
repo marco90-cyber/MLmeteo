@@ -67,9 +67,9 @@ object Net {
         try { fetch(url, timeoutMs, readMs, range) } catch (e: Exception) { null }
 }
 
-private fun JSONArray.d(i: Int): Double = if (i < length() && !isNull(i)) optDouble(i) else Double.NaN
-private fun JSONObject.d(k: String): Double = if (has(k) && !isNull(k)) optDouble(k) else Double.NaN
-private fun fmt(x: Double) = String.format(Locale.US, "%.4f", x)
+/** Numero nel JSON, NaN se manca. */
+internal fun JSONArray.d(i: Int): Double = if (i < length() && !isNull(i)) optDouble(i) else Double.NaN
+internal fun JSONObject.d(k: String): Double = if (has(k) && !isNull(k)) optDouble(k) else Double.NaN
 private fun parseLdt(s: String): LocalDateTime? = try { LocalDateTime.parse(s) } catch (e: Exception) { null }
 
 object WeatherRepo {
@@ -95,7 +95,7 @@ object WeatherRepo {
     }
 
     internal fun openMeteo(place: Place, model: String, label: String, days: Int = 16): Parsed {
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}" +
             "&current=$CURRENT&hourly=$HOURLY&daily=$DAILY&timezone=auto&forecast_days=$days" +
             (if (model.isNotBlank()) "&models=$model" else "")
         val o = JSONObject(Net.get(url))
@@ -178,7 +178,7 @@ object WeatherRepo {
         if (model.isNotBlank() && (!fixed.uv.ok() || !fixed.visibility.ok() || days.any { !it.uvMax.ok() })) {
             try {
                 val e = JSONObject(Net.get(
-                    "https://api.open-meteo.com/v1/forecast?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
+                    "https://api.open-meteo.com/v1/forecast?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}" +
                         "&current=uv_index,visibility&daily=uv_index_max&timezone=auto&forecast_days=16"
                 ))
                 val ec = e.getJSONObject("current")
@@ -266,11 +266,6 @@ object WeatherRepo {
         return Forecast(cur, if (hours.isEmpty()) b.hours else hours, days.ifEmpty { b.days }, "YR.no", System.currentTimeMillis(), b.localNow, todayPast = b.todayPast)
     }
 
-    private fun severity(code: Int) = when (skyOf(code)) {
-        Sky.CLEAR -> 0; Sky.PARTLY -> 1; Sky.CLOUDY -> 2; Sky.FOG -> 3
-        Sky.DRIZZLE -> 4; Sky.RAIN -> 5; Sky.SNOW -> 6; Sky.STORM -> 7
-    }
-
     /**
      * Peso di ogni modello nel Multimodello, in base a quanto è lontano l'orario previsto.
      * Nelle prime 48 ore contano di più i modelli ad alta risoluzione (ICON-2I, ECMWF, ICON),
@@ -294,7 +289,7 @@ object WeatherRepo {
         val results: List<Pair<String, Forecast>> = members.map { s ->
             async(Dispatchers.IO) {
                 try {
-                    s.id to (if (s.kind == SourceKind.METNO) metno(place) else openMeteo(place, s.model, s.short).forecast)
+                    s.id to openMeteo(place, s.model, s.short).forecast
                 } catch (e: Exception) { null }
             }
         }.awaitAll().filterNotNull()
@@ -400,7 +395,7 @@ object WeatherRepo {
     suspend fun airQuality(place: Place): AirQuality? = withContext(Dispatchers.IO) {
         if (FakeWeather.isFake(place)) return@withContext FakeWeather.air()
         try {
-            val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
+            val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}" +
                 "&current=european_aqi,pm2_5,pm10&timezone=auto"
             val c = JSONObject(Net.get(url)).getJSONObject("current")
             AirQuality(c.d("european_aqi"), c.d("pm2_5"), c.d("pm10"))
@@ -411,7 +406,7 @@ object WeatherRepo {
     suspend fun pollen(place: Place): Pollen? = withContext(Dispatchers.IO) {
         if (FakeWeather.isFake(place)) return@withContext FakeWeather.pollen()
         try {
-            val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
+            val url = "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}" +
                 "&current=alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,olive_pollen,ragweed_pollen&timezone=auto"
             val c = JSONObject(Net.get(url)).getJSONObject("current")
             val p = Pollen(c.d("alder_pollen"), c.d("birch_pollen"), c.d("grass_pollen"), c.d("mugwort_pollen"), c.d("olive_pollen"), c.d("ragweed_pollen"))
@@ -423,10 +418,10 @@ object WeatherRepo {
     suspend fun marine(place: Place): Marine? = withContext(Dispatchers.IO) {
         if (FakeWeather.isFake(place)) return@withContext FakeWeather.marine()
         try {
-            val url = "https://marine-api.open-meteo.com/v1/marine?latitude=${fmt(place.lat)}&longitude=${fmt(place.lon)}" +
-                "&current=wave_height,wave_period,wave_direction,sea_surface_temperature&timezone=auto"
+            val url = "https://marine-api.open-meteo.com/v1/marine?latitude=${coord(place.lat)}&longitude=${coord(place.lon)}" +
+                "&current=wave_height,wave_period,sea_surface_temperature&timezone=auto"
             val c = JSONObject(Net.get(url)).getJSONObject("current")
-            val m = Marine(c.d("wave_height"), c.d("wave_period"), c.d("wave_direction"), c.d("sea_surface_temperature"))
+            val m = Marine(c.d("wave_height"), c.d("wave_period"), c.d("sea_surface_temperature"))
             if (!m.waveHeight.ok() && !m.seaTemp.ok()) null else m
         } catch (e: Exception) { null }
     }
@@ -483,63 +478,13 @@ object WeatherRepo {
             )
         }
     }
-
-    // ------------------------------------------------------------------ radar
-
-    data class RadarFrames(val host: String, val frames: List<Pair<Long, String>>)
-
-    suspend fun rainViewer(): RadarFrames = withContext(Dispatchers.IO) {
-        val o = JSONObject(Net.get("https://api.rainviewer.com/public/weather-maps.json"))
-        val host = o.optString("host", "https://tilecache.rainviewer.com")
-        val past = o.getJSONObject("radar").getJSONArray("past")
-        RadarFrames(host, (0 until past.length()).map { i ->
-            val f = past.getJSONObject(i)
-            f.getLong("time") to f.getString("path")
-        })
-    }
-
-    /** Griglia di punti per la Mappa MLMeteo. values[layer][punto][ora] */
-    class Grid(
-        val lats: List<Double>,
-        val lons: List<Double>,
-        val times: List<LocalDateTime>,
-        val values: Map<String, List<DoubleArray>>,
-    )
-
-    suspend fun grid(
-        south: Double, north: Double, west: Double, east: Double, n: Int, model: String,
-    ): Grid = withContext(Dispatchers.IO) {
-        val lats = (0 until n).map { south + (north - south) * it / (n - 1) }
-        val lons = (0 until n).map { west + (east - west) * it / (n - 1) }
-        val la = ArrayList<String>(); val lo = ArrayList<String>()
-        for (y in lats) for (x in lons) { la += String.format(Locale.US, "%.3f", y); lo += String.format(Locale.US, "%.3f", x) }
-        val vars = listOf("precipitation", "temperature_2m", "cloud_cover", "wind_speed_10m", "wind_gusts_10m", "snowfall")
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=${la.joinToString(",")}&longitude=${lo.joinToString(",")}" +
-            "&hourly=${vars.joinToString(",")}&forecast_days=3&timezone=auto&models=$model"
-        val body = Net.get(url, 30000)
-        val arr = if (body.trimStart().startsWith("[")) JSONArray(body) else JSONArray().put(JSONObject(body))
-        var times: List<LocalDateTime> = emptyList()
-        val values = vars.associateWith { ArrayList<DoubleArray>() }
-        for (i in 0 until arr.length()) {
-            val h = arr.getJSONObject(i).getJSONObject("hourly")
-            if (times.isEmpty()) {
-                val t = h.getJSONArray("time")
-                times = (0 until t.length()).mapNotNull { parseLdt(t.getString(it)) }
-            }
-            for (v in vars) {
-                val a = h.optJSONArray(v)
-                values[v]!!.add(DoubleArray(times.size) { a?.d(it) ?: Double.NaN })
-            }
-        }
-        Grid(lats, lons, times, values)
-    }
 }
 
 /** Nome, regione e paese dalle coordinate (OpenStreetMap Nominatim), se il telefono non ha il geocoder. */
 fun reverseName(lat: Double, lon: Double): Triple<String, String, String>? = try {
     val o = JSONObject(Net.get(
         "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=it" +
-            "&lat=${String.format(Locale.US, "%.4f", lat)}&lon=${String.format(Locale.US, "%.4f", lon)}"
+            "&lat=${coord(lat)}&lon=${coord(lon)}"
     ))
     val a = o.optJSONObject("address")
     val name = listOf("city", "town", "village", "municipality", "county").firstNotNullOfOrNull { k ->

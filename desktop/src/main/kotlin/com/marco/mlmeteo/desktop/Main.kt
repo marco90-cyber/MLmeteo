@@ -3,8 +3,6 @@ package com.marco.mlmeteo.desktop
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -36,23 +34,30 @@ import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import com.marco.mlmeteo.AppColors
 import com.marco.mlmeteo.AppState
+import com.marco.mlmeteo.Fmt
 import com.marco.mlmeteo.LocalAppColors
 import com.marco.mlmeteo.LocalUiStyle
+import com.marco.mlmeteo.MapLayer
+import com.marco.mlmeteo.MapModels
+import com.marco.mlmeteo.MultiMap
+import com.marco.mlmeteo.alertColor
 import com.marco.mlmeteo.buildColors
+import com.marco.mlmeteo.conditionText
 import com.marco.mlmeteo.drawWeather
-import com.marco.mlmeteo.isDarkMode
 import com.marco.mlmeteo.levelName
+import com.marco.mlmeteo.loadHiRes
+import com.marco.mlmeteo.materialColors
 import com.marco.mlmeteo.skyOf
 import com.marco.mlmeteo.styleColors
 import com.marco.mlmeteo.uiStyleOf
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.awt.Font
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Collegamenti dallo stato condiviso alla finestra. */
 object Desktop {
@@ -88,17 +93,19 @@ private fun app(args: Array<String>) = application {
         // radar: scarica e disegna ICON-2I e il Multimodello (deve funzionare senza eccezioni)
         Nav.page = Page.RADAR
         val radar = withContext(Dispatchers.IO) {
-            val r = StringBuilder()
-            try {
-                val d = com.marco.mlmeteo.Icon2i.load(com.marco.mlmeteo.MapLayer.RAIN, 2) { _, _ -> }
-                val img = com.marco.mlmeteo.Icon2i.renderStep(d, 0, com.marco.mlmeteo.MapLayer.RAIN)
-                r.append("icon2i=").append(img?.let { "${it.width}x${it.height}" } ?: "null")
-            } catch (e: Throwable) { r.append("icon2i=ERRORE ").append(e) }
-            try {
-                val g = com.marco.mlmeteo.MultiMap.load { _, _ -> }
-                r.append(" multi=ok")
-            } catch (e: Throwable) { r.append(" multi=ERRORE ").append(e) }
-            r.toString()
+            // ogni modello della mappa: scarica poche ore, disegna la prima e legge il vento
+            val tests = MapModels.map { it.first to MapLayer.RAIN } + listOf("icon2i" to MapLayer.WIND, "gfs" to MapLayer.WIND)
+            tests.joinToString(" ") { (model, layer) ->
+                "$model-$layer=" + try {
+                    val d = loadHiRes(model, layer, 3) { _, _ -> }
+                    val img = d.render(0, layer) ?: error("nessuna immagine")
+                    if (layer == MapLayer.WIND && d.wind?.invoke(0, 41.9, 12.5) == null) error("niente vento")
+                    "${img.width}x${img.height}/${d.times.size}h"
+                } catch (e: Throwable) {
+                    // un server estero fermo non deve bloccare la pubblicazione: conta solo ItaliaMeteo e il Multimodello
+                    (if (model == "icon2i" || model == "multi") "ERRORE" else "NON-RIUSCITO") + "($e)"
+                }
+            } + " multi=" + MultiMap.lastUsed.joinToString("+")
         }
         println("SELFTEST radar $radar")
         repeat(3) { delay(1000); log("radar", it) }
@@ -129,9 +136,9 @@ private fun app(args: Array<String>) = application {
     }
     // icona nell'area di notifica: la temperatura
     val trayIcon: Painter = remember(f?.current?.temp, s.tempUnit, dark) {
-        BitmapPainter(tempIcon(f?.current?.temp?.let { com.marco.mlmeteo.Fmt(s).tempValue(it) }, dark))
+        BitmapPainter(tempIcon(f?.current?.temp?.let { Fmt(s).tempValue(it) }, dark))
     }
-    val tip = if (place != null && f != null) "${place.name} · ${com.marco.mlmeteo.Fmt(s).temp(f.current.temp)} · ${com.marco.mlmeteo.conditionText(f.current.code, f.current.isDay)}"
+    val tip = if (place != null && f != null) "${place.name} · ${Fmt(s).temp(f.current.temp)} · ${conditionText(f.current.code, f.current.isDay)}"
         else "MLMeteo"
 
     Tray(
@@ -143,7 +150,7 @@ private fun app(args: Array<String>) = application {
             Separator()
             AppState.places.forEach { p ->
                 val pf = AppState.forecasts[p.id]
-                Item(p.name + (pf?.let { "  " + com.marco.mlmeteo.Fmt(s).temp(it.current.temp) } ?: ""), onClick = {
+                Item(p.name + (pf?.let { "  " + Fmt(s).temp(it.current.temp) } ?: ""), onClick = {
                     AppState.selectedId = p.id; Nav.page = Page.METEO; visible = true
                 })
             }
@@ -191,24 +198,13 @@ private fun app(args: Array<String>) = application {
 
 @Composable
 fun DesktopTheme(c: AppColors, content: @Composable () -> Unit) {
-    val s = AppState.settings
-    val st = uiStyleOf(s.uiStyle).let { if (it.id == "fluent") it.copy(border = c.outline) else it }
-    val scheme = if (c.dark) darkColorScheme(
-        primary = c.accent, onPrimary = Color(0xFF16151C), primaryContainer = c.accentContainer, onPrimaryContainer = c.onAccentContainer,
-        background = c.bg, onBackground = c.ink, surface = c.card, onSurface = c.ink, surfaceVariant = c.card2, onSurfaceVariant = c.inkDim,
-        outline = c.outline, outlineVariant = c.outline, surfaceContainer = c.card, surfaceContainerHigh = c.card, surfaceContainerHighest = c.card2,
-    ) else lightColorScheme(
-        primary = c.accent, onPrimary = Color.White, primaryContainer = c.accentContainer, onPrimaryContainer = c.onAccentContainer,
-        background = c.bg, onBackground = c.ink, surface = c.card, onSurface = c.ink, surfaceVariant = c.card2, onSurfaceVariant = c.inkDim,
-        outline = c.outline, outlineVariant = c.outline, surfaceContainer = c.card, surfaceContainerHigh = c.card, surfaceContainerHighest = c.card2,
-    )
     val d = LocalDensity.current
     CompositionLocalProvider(
-        LocalAppColors provides c, LocalUiStyle provides st,
+        LocalAppColors provides c, LocalUiStyle provides uiStyleOf(AppState.settings.uiStyle, c),
         androidx.compose.ui.platform.LocalLocalization provides ItalianLocalization,
         LocalDensity provides Density(d.density * AppState.zoom / 100f, d.fontScale),
     ) {
-        MaterialTheme(colorScheme = scheme) { Box(Modifier.fillMaxSize()) { content() } }
+        MaterialTheme(colorScheme = materialColors(c, surface = c.card)) { Box(Modifier.fillMaxSize()) { content() } }
     }
 }
 
@@ -227,9 +223,8 @@ fun weatherBitmap(code: Int, isDay: Boolean, set: Int, c: AppColors, px: Int, al
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(px.toFloat(), px.toFloat())) {
         drawWeather(skyOf(code), isDay, set, c.accent, c.ink)
         if (alert > 0) {
-            val col = when (alert) { 3 -> Color(0xFFE53935); 2 -> Color(0xFFFB8C00); else -> Color(0xFFFDD835) }
             drawCircle(Color.White, px * 0.2f, Offset(px * 0.78f, px * 0.22f))
-            drawCircle(col, px * 0.16f, Offset(px * 0.78f, px * 0.22f))
+            drawCircle(alertColor(alert), px * 0.16f, Offset(px * 0.78f, px * 0.22f))
         }
     }
     return bmp

@@ -141,7 +141,7 @@ jobs:
       - name: Controllo automatico (cerca e aggiunge località, controlla memoria e ridisegni)
         shell: bash
         run: |
-          timeout 240 gradle :desktop:run --args="--selftest" --no-daemon --console=plain > selftest.log 2>&1 || true
+          timeout 480 gradle :desktop:run --args="--selftest" --no-daemon --console=plain > selftest.log 2>&1 || true
           grep SELFTEST selftest.log | sort -u | head -40
           MAXN=$(grep -o 'n=[0-9]*' selftest.log | cut -d= -f2 | sort -n | tail -1)
           echo "Località massime durante il test: $MAXN"

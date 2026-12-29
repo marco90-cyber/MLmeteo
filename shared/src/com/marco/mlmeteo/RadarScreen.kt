@@ -3,8 +3,6 @@ package com.marco.mlmeteo
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +39,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,28 +49,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.ZoneId
-import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Fulmini dal satellite MTG (EUMETSAT, area colpita negli ultimi minuti). [time] null = ultimo dato. */
 fun lightningLayer(time: Instant?) = TileLayer(8, 0.95f) { z, x, y ->
@@ -88,25 +77,25 @@ fun lightningLayer(time: Instant?) = TileLayer(8, 0.95f) { z, x, y ->
 
 // ------------------------------------------------------------------ strati della previsione
 
-enum class MapLayer(val key: String?, val label: String, val unit: String) {
-    RAIN("precipitation", "Pioggia", "mm/h"),
-    TEMP("temperature_2m", "Temperatura", "°C"),
-    WIND("wind_speed_10m", "Vento", "km/h"),
-    GUST("wind_gusts_10m", "Raffiche", "km/h"),
-    CLOUD("cloud_cover", "Nuvole", "%"),
-    SNOW("snowfall", "Neve", "cm/h"),
-    LPI(null, "Fulmini previsti", "J/kg"),
-    VIS(null, "Nebbia", "km"),
-    PRESSURE(null, "Isobare", "hPa"),
-    CAPE(null, "Instabilità (CAPE)", "J/kg"),
-    T850(null, "Temp. 850 hPa", "°C"),
-    CLOUD_LOW(null, "Nuvole basse", "%"),
-    CLOUD_MID(null, "Nuvole medie", "%"),
-    CLOUD_HIGH(null, "Nuvole alte", "%"),
-    FREEZING(null, "Zero termico", "m"),
-    SNOWLINE(null, "Quota neve", "m"),
-    SNOW_DEPTH(null, "Neve al suolo", "cm"),
-    DBZ(null, "Radar simulato", "dBZ");
+enum class MapLayer(val label: String, val unit: String) {
+    RAIN("Pioggia", "mm/h"),
+    TEMP("Temperatura", "°C"),
+    WIND("Vento", "km/h"),
+    GUST("Raffiche", "km/h"),
+    CLOUD("Nuvole", "%"),
+    SNOW("Neve", "cm/h"),
+    LPI("Fulmini previsti", "J/kg"),
+    VIS("Nebbia", "km"),
+    PRESSURE("Isobare", "hPa"),
+    CAPE("Instabilità (CAPE)", "J/kg"),
+    T850("Temp. 850 hPa", "°C"),
+    CLOUD_LOW("Nuvole basse", "%"),
+    CLOUD_MID("Nuvole medie", "%"),
+    CLOUD_HIGH("Nuvole alte", "%"),
+    FREEZING("Zero termico", "m"),
+    SNOWLINE("Quota neve", "m"),
+    SNOW_DEPTH("Neve al suolo", "cm"),
+    DBZ("Radar simulato", "dBZ");
 
     /** Distanza tra le linee di livello (0 = nessuna linea). */
     val contour: Double
@@ -179,7 +168,18 @@ enum class MapLayer(val key: String?, val label: String, val unit: String) {
         }
 }
 
-private fun scale(v: Double, stops: List<Pair<Double, Color>>): Color = colorAt(v, stops)
+/** Disegna sulla mappa un'immagine che copre l'area indicata (gradi). */
+private fun DrawScope.drawRaster(project: (Double, Double) -> Offset, img: ImageBitmap, north: Double, south: Double, west: Double, east: Double, alpha: Float) {
+    val tl = project(north, west)
+    val br = project(south, east)
+    drawImage(
+        img, IntOffset.Zero, IntSize(img.width, img.height),
+        IntOffset(tl.x.roundToInt(), tl.y.roundToInt()),
+        IntSize((br.x - tl.x).roundToInt().coerceAtLeast(1), (br.y - tl.y).roundToInt().coerceAtLeast(1)),
+        alpha = alpha,
+        filterQuality = FilterQuality.Low,
+    )
+}
 
 // ------------------------------------------------------------------ anteprima in Home
 
@@ -194,17 +194,7 @@ fun RadarPreview(place: Place) {
     val dpcImg = remember(dpcFrames) { dpcFrames?.lastOrNull { !it.forecast }?.let { DpcRadar.render(it.q) } }
     val layers = listOf(baseLayer(c.dark, AppState.settings.mapBrightness / 100f))
     TileMap(state, layers, interactive = false) { project, _ ->
-        dpcImg?.let { img ->
-            val tl = project(DpcRadar.NORTH, DpcRadar.WEST)
-            val br = project(DpcRadar.SOUTH, DpcRadar.EAST)
-            drawImage(
-                img, IntOffset.Zero, IntSize(img.width, img.height),
-                IntOffset(tl.x.roundToInt(), tl.y.roundToInt()),
-                IntSize((br.x - tl.x).roundToInt().coerceAtLeast(1), (br.y - tl.y).roundToInt().coerceAtLeast(1)),
-                alpha = 1f,
-                filterQuality = FilterQuality.Low,
-            )
-        }
+        dpcImg?.let { drawRaster(project, it, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, 1f) }
         val p = project(place.lat, place.lon)
         drawCircle(Color.White, 7.dp.toPx(), p)
         drawCircle(c.accent, 5.dp.toPx(), p)
@@ -236,7 +226,7 @@ object DpcCache {
     }
 }
 
-/** Dati di un modello ad alta risoluzione già pronti da disegnare (ICON-2I o WRF). */
+/** Dati di un modello già pronti da disegnare. */
 class HiRes(
     val run: String,
     val times: List<java.time.LocalDateTime>,
@@ -247,22 +237,19 @@ class HiRes(
 
 fun layersFor(model: String): List<MapLayer> = when (model) {
     "multi" -> listOf(MapLayer.RAIN)
-    "icon2i" -> listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD,
-        MapLayer.CLOUD_LOW, MapLayer.CLOUD_MID, MapLayer.CLOUD_HIGH, MapLayer.SNOW, MapLayer.LPI,
-        MapLayer.PRESSURE, MapLayer.CAPE, MapLayer.T850, MapLayer.SNOWLINE, MapLayer.SNOW_DEPTH)
     "wrf" -> Wrf.layers
     "gfs" -> Gfs.layers
     "iconeu" -> IconEu.m.layers
     "icond2" -> IconD2.m.layers
     "ecmwf" -> Ecmwf.layers
-    else -> listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD, MapLayer.SNOW)
+    else -> Icon2i.layers
 }
 
 /** Il modello copre questo punto? */
 fun modelCovers(model: String, lat: Double, lon: Double): Boolean = when (model) {
     "multi" -> MultiMap.contains(lat, lon)
     "wrf" -> Wrf.contains(lat, lon)
-    "gfs" -> lat in Gfs.SOUTH..Gfs.NORTH && lon in Gfs.WEST..Gfs.EAST
+    "gfs" -> Gfs.contains(lat, lon)
     "iconeu" -> IconEu.m.contains(lat, lon)
     "icond2" -> IconD2.m.contains(lat, lon)
     "ecmwf" -> Ecmwf.contains(lat, lon)
@@ -274,34 +261,9 @@ suspend fun loadHiRes(model: String, layer: MapLayer, hours: Int, progress: (Int
     "iconeu" -> IconEu.m.load(layer, hours, progress).toHiRes(layer)
     "icond2" -> IconD2.m.load(layer, hours.coerceAtMost(48), progress).toHiRes(layer)
     "ecmwf" -> Ecmwf.load(layer, hours, progress).toHiRes(layer)
-    "gfs" -> Gfs.load(layer, hours, progress).let { d ->
-        HiRes(d.run, d.times, Gfs.NORTH, Gfs.SOUTH, Gfs.WEST, Gfs.EAST,
-            render = { k, l -> Gfs.render(d, k, l) },
-            wind = if (layer == MapLayer.WIND) { k, lat, lon ->
-                val u = d.u?.getOrNull(k); val v = d.v?.getOrNull(k)
-                if (u == null || v == null) null else {
-                    val a = Gfs.sample(u, lat, lon); val b = Gfs.sample(v, lat, lon)
-                    if (a.isNaN() || b.isNaN()) null else a to b
-                }
-            } else null)
-    }
-    "wrf" -> Wrf.load(layer, hours, progress).let { d ->
-        HiRes(d.run, d.times, Wrf.NORTH, Wrf.SOUTH, Wrf.WEST, Wrf.EAST,
-            render = { k, l -> Wrf.render(d, k, l) },
-            wind = if (layer == MapLayer.WIND) { k, lat, lon -> Wrf.windAt(d, k, lat, lon) } else null)
-    }
-    else -> Icon2i.load(layer, hours.coerceAtMost(24), progress).let { d ->
-        HiRes(d.run, d.times, Icon2i.LAT1 + Icon2i.DLAT / 2, Icon2i.LAT0 - Icon2i.DLAT / 2,
-            Icon2i.LON0 - Icon2i.DLON / 2, Icon2i.LON1 + Icon2i.DLON / 2,
-            render = { k, l -> Icon2i.renderStep(d, k, l) },
-            wind = if (layer == MapLayer.WIND) { k, lat, lon ->
-                val u = d.u?.getOrNull(k); val v = d.v?.getOrNull(k)
-                if (u == null || v == null) null else {
-                    val a = Icon2i.sample(u, lat, lon); val b = Icon2i.sample(v, lat, lon)
-                    if (a.isNaN() || b.isNaN()) null else a to b
-                }
-            } else null)
-    }
+    "gfs" -> Gfs.load(layer, hours, progress).toHiRes(layer)
+    "wrf" -> Wrf.toHiRes(Wrf.load(layer, hours, progress), layer)
+    else -> Icon2i.toHiRes(Icon2i.load(layer, hours.coerceAtMost(24), progress), layer)
 }
 
 /** Strati ad alta risoluzione già scaricati (validi 30 minuti). Uno solo in memoria alla volta. */
@@ -326,6 +288,13 @@ val MapModels = listOf(
     "ecmwf" to "ECMWF HD",
     "gfs" to "GFS HD",
 )
+
+/** Il modello salvato nelle impostazioni, o quello predefinito se non esiste più. */
+fun validRadarModel(id: String): String = when {
+    MapModels.any { it.first == id } -> id
+    id == "icon_seamless" -> "iconeu" // nome usato dalle prime versioni
+    else -> Settings().radarModel
+}
 
 /** Ore massime di previsione per modello. */
 fun modelMaxHours(model: String) = when (model) {
@@ -396,108 +365,53 @@ fun RadarScreen() {
     // --- previsione
     var layer by remember { mutableStateOf(MapLayer.RAIN) }
     val model = s.radarModel
-    // "isIcon2i" = modello ad alta risoluzione scaricato in app (ICON-2I o WRF)
-    val isIcon2i = MapModels.any { it.first == model }
     if (layer !in layersFor(model)) layer = MapLayer.RAIN
 
-    // modelli ad alta risoluzione (ICON-2I, WRF)
-    var i2 by remember { mutableStateOf<HiRes?>(null) }
-    var i2Index by remember { mutableIntStateOf(0) }
-    var i2Loading by remember { mutableStateOf(false) }
-    var i2Progress by remember { mutableStateOf("") }
-    var i2Error by remember { mutableStateOf<String?>(null) }
+    var hd by remember { mutableStateOf<HiRes?>(null) }
+    var hdIndex by remember { mutableIntStateOf(0) }
+    var hdLoading by remember { mutableStateOf(false) }
+    var hdProgress by remember { mutableStateOf("") }
+    var hdError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(mode, model, layer, s.icon2iHours, reload) {
-        if (mode != RadarMode.MODEL || !isIcon2i) return@LaunchedEffect
+        if (mode != RadarMode.MODEL) return@LaunchedEffect
         if (layer !in layersFor(model)) { layer = MapLayer.RAIN; return@LaunchedEffect }
         val cached = HiResCache.get(model, layer, s.icon2iHours)
-        if (cached != null) { i2 = cached; i2Index = i2Index.coerceIn(0, (cached.times.size - 1).coerceAtLeast(0)); return@LaunchedEffect }
-        i2Loading = true
-        i2Error = null
-        i2 = null
+        if (cached != null) { hd = cached; hdIndex = hdIndex.coerceIn(0, (cached.times.size - 1).coerceAtLeast(0)); hdLoading = false; return@LaunchedEffect }
+        hdLoading = true
+        hdError = null
+        hd = null
         HiResCache.clear()
         val name = MapModels.firstOrNull { it.first == model }?.second ?: model
         try {
-            val d = loadHiRes(model, layer, s.icon2iHours) { done, total -> i2Progress = "Scarico $name $done/$total…" }
+            val d = loadHiRes(model, layer, s.icon2iHours) { done, total -> hdProgress = "Scarico $name $done/$total…" }
             HiResCache.put(model, layer, s.icon2iHours, d)
-            i2 = d
-            i2Index = 0
+            hd = d
+            hdIndex = 0
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // cambiato strato o modello: il nuovo caricamento è già partito, non è un errore
         } catch (e: Exception) {
-            i2Error = e.message ?: "$name non disponibile"
+            hdError = e.message ?: "$name non disponibile"
         }
-        i2Loading = false
-        i2Progress = ""
+        hdLoading = false
+        hdProgress = ""
     }
-    val i2Images = remember(i2, layer) { LruCache<Int, ImageBitmap>(3) }
-    fun i2Image(k: Int): ImageBitmap? {
-        val d = i2 ?: return null
-        return i2Images.get(k) ?: d.render(k, layer)?.also { i2Images.put(k, it) }
+    val hdImages = remember(hd, layer) { LruCache<Int, ImageBitmap>(3) }
+    fun hdImage(k: Int): ImageBitmap? {
+        val d = hd ?: return null
+        return hdImages.get(k) ?: d.render(k, layer)?.also { hdImages.put(k, it) }
     }
-
-    // ICON / GFS (Open-Meteo): la griglia segue la zona visibile
-    var grid by remember { mutableStateOf<WeatherRepo.Grid?>(null) }
-    var gridModel by remember { mutableStateOf("") }
-    var gridBounds by remember { mutableStateOf(doubleArrayOf()) }
-    var gridLoading by remember { mutableStateOf(false) }
-    var gridError by remember { mutableStateOf<String?>(null) }
-    var hour by remember { mutableIntStateOf(0) }
-    var lastFetch by remember { mutableStateOf(0L) }
-    LaunchedEffect(mode, model, reload) {
-        if (mode != RadarMode.MODEL || isIcon2i) return@LaunchedEffect
-        if (reload > 0) { gridBounds = doubleArrayOf(); lastFetch = 0L }
-        snapshotFlow { Triple(state.x, state.y, state.zoom) }.collectLatest {
-            delay(900)
-            if (state.viewW <= 0f) delay(500)
-            val b = state.bounds()
-            val g = grid
-            val gb = gridBounds
-            val covered = g != null && gridModel == model && gb.size == 4 &&
-                b[0] >= gb[0] && b[1] <= gb[1] && b[2] >= gb[2] && b[3] <= gb[3]
-            val tooCoarse = gb.size == 4 && (gb[1] - gb[0]) > 3 * (b[1] - b[0])
-            if (covered && !tooCoarse) return@collectLatest
-            val wait = 12_000 - (System.currentTimeMillis() - lastFetch)
-            if (wait > 0) delay(wait)
-            val latPad = (b[1] - b[0]) * 0.15
-            val lonPad = (b[3] - b[2]) * 0.15
-            val south = (b[0] - latPad).coerceAtLeast(-80.0)
-            val north = (b[1] + latPad).coerceAtMost(80.0)
-            val west = b[2] - lonPad
-            val east = b[3] + lonPad
-            gridLoading = true
-            gridError = null
-            lastFetch = System.currentTimeMillis()
-            try {
-                val shownTime = g?.times?.getOrNull(hour)
-                val ng = WeatherRepo.grid(south, north, west, east, 15, model)
-                grid = ng
-                gridModel = model
-                gridBounds = doubleArrayOf(south, north, west, east)
-                val now = java.time.LocalDateTime.now().withMinute(0).withSecond(0).withNano(0)
-                hour = when {
-                    shownTime != null -> ng.times.indexOf(shownTime).takeIf { it >= 0 } ?: 0
-                    else -> ng.times.indexOfFirst { !it.isBefore(now) }.coerceAtLeast(0)
-                }
-            } catch (e: Exception) {
-                gridError = e.message ?: "Errore"
-            }
-            gridLoading = false
-        }
-    }
-    val gridCount = grid?.times?.size ?: 0
-    val gridA = remember(grid, layer, hour) { grid?.let { gridBitmap(it, layer, hour) } }
-    val gridB = remember(grid, layer, hour) { grid?.let { if (gridCount > 0) gridBitmap(it, layer, (hour + 1) % gridCount) else null } }
 
     // --- animazione con dissolvenza
-    LaunchedEffect(playing, mode, isIcon2i, model) {
+    LaunchedEffect(playing, mode, model) {
         phase = 0f
         while (playing) {
             for (k in 1..8) {
                 delay(if (mode == RadarMode.MODEL) 60 else 80)
                 phase = k / 8f
             }
-            when {
-                mode == RadarMode.MODEL && isIcon2i -> i2?.let { if (it.times.isNotEmpty()) i2Index = (i2Index + 1) % it.times.size }
-                mode == RadarMode.MODEL -> if (gridCount > 0) hour = (hour + 1) % gridCount
-                mode == RadarMode.DPC -> (if (fake) FakeWeather.radar() else DpcCache.frames)?.let { if (it.isNotEmpty()) dpcIndex = (dpcIndex + 1) % it.size }
+            when (mode) {
+                RadarMode.MODEL -> hd?.let { if (it.times.isNotEmpty()) hdIndex = (hdIndex + 1) % it.times.size }
+                RadarMode.DPC -> (if (fake) FakeWeather.radar() else DpcCache.frames)?.let { if (it.isNotEmpty()) dpcIndex = (dpcIndex + 1) % it.size }
             }
             phase = 0f
         }
@@ -509,8 +423,7 @@ fun RadarScreen() {
             ?.let { Instant.ofEpochMilli(it.time) }
         else -> null
     }
-    val showLightning = s.showLightning && mode != RadarMode.MODEL &&
-        !(mode == RadarMode.DPC && dpc?.getOrNull(dpcIndex)?.forecast == true)
+    val showLightning = s.showLightning && mode == RadarMode.DPC && dpc?.getOrNull(dpcIndex)?.forecast != true
 
     val layers = buildList {
         add(baseLayer(c.dark, AppState.settings.mapBrightness / 100f))
@@ -519,33 +432,22 @@ fun RadarScreen() {
 
     Box(Modifier.fillMaxSize().background(c.bg)) {
         TileMap(state, layers, maxZoom = 11.0) { project, world ->
-            fun drawRaster(img: ImageBitmap, n: Double, sLat: Double, w: Double, e: Double, alpha: Float) {
-                val tl = project(n, w)
-                val br = project(sLat, e)
-                drawImage(
-                    img, IntOffset.Zero, IntSize(img.width, img.height),
-                    IntOffset(tl.x.roundToInt(), tl.y.roundToInt()),
-                    IntSize((br.x - tl.x).roundToInt().coerceAtLeast(1), (br.y - tl.y).roundToInt().coerceAtLeast(1)),
-                    alpha = alpha,
-                    filterQuality = FilterQuality.Low,
-                )
-            }
-            when {
-                mode == RadarMode.DPC -> {
+            when (mode) {
+                RadarMode.DPC -> {
                     val a = dpcImage(dpcIndex)
                     val nextIdx = dpc?.let { if (it.isEmpty()) -1 else (dpcIndex + 1) % it.size } ?: -1
                     val b = if (phase > 0f) dpcImage(nextIdx) else null
-                    if (a != null) drawRaster(a, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, if (b != null) 1f - phase else 1f)
-                    if (b != null) drawRaster(b, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, phase)
+                    if (a != null) drawRaster(project, a, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, if (b != null) 1f - phase else 1f)
+                    if (b != null) drawRaster(project, b, DpcRadar.NORTH, DpcRadar.SOUTH, DpcRadar.WEST, DpcRadar.EAST, phase)
                 }
-                mode == RadarMode.MODEL && isIcon2i -> {
-                    val d = i2
+                RadarMode.MODEL -> {
+                    val d = hd
                     if (d != null && d.times.isNotEmpty()) {
                         val n = d.times.size
-                        val a = i2Image(i2Index.coerceIn(0, n - 1))
-                        val b = if (phase > 0f) i2Image((i2Index + 1) % n) else null
-                        if (a != null) drawRaster(a, d.north, d.south, d.west, d.east, if (b != null) 1f - phase else 1f)
-                        if (b != null) drawRaster(b, d.north, d.south, d.west, d.east, phase)
+                        val a = hdImage(hdIndex.coerceIn(0, n - 1))
+                        val b = if (phase > 0f) hdImage((hdIndex + 1) % n) else null
+                        if (a != null) drawRaster(project, a, d.north, d.south, d.west, d.east, if (b != null) 1f - phase else 1f)
+                        if (b != null) drawRaster(project, b, d.north, d.south, d.west, d.east, phase)
                         // frecce del vento su una griglia dello schermo
                         val windFn = d.wind
                         if (windFn != null) {
@@ -558,7 +460,7 @@ fun RadarScreen() {
                                 while (sx < size.width) {
                                     val lat = yToLat(state.y + (sy - size.height / 2) / world)
                                     val lon = xToLon(state.x + (sx - size.width / 2) / world)
-                                    val w = windFn(i2Index.coerceIn(0, n - 1), lat, lon)
+                                    val w = windFn(hdIndex.coerceIn(0, n - 1), lat, lon)
                                     if (w != null) {
                                         val (uu, vv) = w
                                         val sp = sqrt(uu * uu + vv * vv)
@@ -579,18 +481,6 @@ fun RadarScreen() {
                         }
                     }
                 }
-                mode == RadarMode.MODEL -> {
-                    val g = grid
-                    if (g != null && g.lats.size > 1 && g.lons.size > 1) {
-                        val stepLat = (g.lats.last() - g.lats.first()) / (g.lats.size - 1)
-                        val stepLon = (g.lons.last() - g.lons.first()) / (g.lons.size - 1)
-                        val n = g.lats.last() + stepLat / 20; val sLat = g.lats.first() - stepLat / 20
-                        val w = g.lons.first() - stepLon / 20; val e = g.lons.last() + stepLon / 20
-                        gridA?.let { drawRaster(it, n, sLat, w, e, if (gridB != null && phase > 0f) 1f - phase else 1f) }
-                        if (phase > 0f) gridB?.let { drawRaster(it, n, sLat, w, e, phase) }
-                    }
-                }
-                else -> {}
             }
             if (place != null) {
                 val p = project(place.lat, place.lon)
@@ -616,8 +506,7 @@ fun RadarScreen() {
                                 model == "iconeu" -> "Previsione ICON-EU (6,5 km)"
                                 model == "icond2" -> "Previsione ICON-D2 (2,2 km)"
                                 model == "ecmwf" -> "Previsione ECMWF HD (0,1°)"
-                                isIcon2i -> "Previsione ICON-2I (2,2 km)"
-                                else -> "Previsione " + (MapModels.firstOrNull { it.first == model }?.second ?: "")
+                                else -> "Previsione ICON-2I (2,2 km)"
                             },
                             color = c.inkDim, fontSize = 12.sp, maxLines = 1,
                         )
@@ -654,11 +543,9 @@ fun RadarScreen() {
                         MapModels.forEach { (id, label) ->
                             Pill(label, model == id) { playing = false; AppState.update { it.copy(radarModel = id) } }
                         }
-                        if (isIcon2i) {
-                            val opts = listOf(6, 12, 24, 48, 72).filter { it <= modelMaxHours(model) }
-                            val next = opts.firstOrNull { it > s.icon2iHours } ?: opts.first()
-                            Pill("+${minOf(s.icon2iHours, modelMaxHours(model))} h", false) { playing = false; AppState.update { it.copy(icon2iHours = next) } }
-                        }
+                        val opts = listOf(6, 12, 24, 48, 72).filter { it <= modelMaxHours(model) }
+                        val next = opts.firstOrNull { it > s.icon2iHours } ?: opts.first()
+                        Pill("+${minOf(s.icon2iHours, modelMaxHours(model))} h", false) { playing = false; AppState.update { it.copy(icon2iHours = next) } }
                     }
                     Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         layersFor(model).forEach { l ->
@@ -671,53 +558,37 @@ fun RadarScreen() {
                 var count = 0
                 var index = 0
                 var busy = false
-                when {
-                    mode == RadarMode.MODEL && isIcon2i -> {
-                        val d = i2
+                when (mode) {
+                    RadarMode.MODEL -> {
+                        val d = hd
                         count = d?.times?.size ?: 0
-                        index = i2Index
-                        busy = i2Loading
+                        index = hdIndex
+                        busy = hdLoading
                         label = when {
-                            i2Loading -> i2Progress.ifBlank { "Scarico i dati…" }
-                            i2Error != null -> "Errore: $i2Error"
-                            d != null && count > 0 -> d.times[i2Index.coerceIn(0, count - 1)]
+                            hdLoading -> hdProgress.ifBlank { "Scarico i dati…" }
+                            hdError != null -> "Errore: $hdError"
+                            d != null && count > 0 -> d.times[hdIndex.coerceIn(0, count - 1)]
                                 .format(DateTimeFormatter.ofPattern("EEE d · HH:mm", Locale.ITALY)).replaceFirstChar { it.uppercase() } +
                                 " · corsa ${d.run.substring(8)}:00 UTC"
                             else -> ""
                         }
                         val covers = place == null || modelCovers(model, place.lat, place.lon)
-                        if (!covers && !i2Loading) label = if (model == "icond2") "ICON-D2 copre solo il Nord Italia: scegli un altro modello"
+                        if (!covers && !hdLoading) label = if (model == "icond2") "ICON-D2 copre solo il Nord Italia: scegli un altro modello"
                             else "Questo modello non copre la zona: scegli GFS HD"
                     }
-                    mode == RadarMode.MODEL -> {
-                        val g = grid
-                        count = gridCount
-                        index = hour
-                        busy = gridLoading
-                        label = when {
-                            gridError != null -> "Errore: $gridError"
-                            g != null && count > 0 -> g.times[hour.coerceIn(0, count - 1)]
-                                .format(DateTimeFormatter.ofPattern("EEE d · HH:mm", Locale.ITALY)).replaceFirstChar { it.uppercase() } +
-                                " · " + (MapModels.firstOrNull { it.first == gridModel }?.second ?: "")
-                            gridLoading -> "Calcolo della mappa…"
-                            else -> "Fermati su una zona per calcolare la mappa"
-                        }
-                    }
-                    mode == RadarMode.DPC -> {
+                    RadarMode.DPC -> {
                         val l = dpc
                         count = l?.size ?: 0
                         index = dpcIndex
                         busy = !fake && DpcCache.loading
                         val f = l?.getOrNull(dpcIndex)
                         future = f?.forecast == true
+                        val at = f?.let { localDateTime(it.time).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY)) + if (it.forecast) " · previsto" else "" }
                         label = when {
-                            fake && f != null -> "PROVA · " + Instant.ofEpochMilli(f.time).atZone(ZoneId.systemDefault())
-                                .format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY)) + if (f.forecast) " · previsto" else ""
+                            fake && at != null -> "PROVA · $at"
                             DpcCache.loading -> DpcCache.progress.ifBlank { "Scarico il radar…" }
                             DpcCache.error != null -> "Errore: ${DpcCache.error}"
-                            f != null -> Instant.ofEpochMilli(f.time).atZone(ZoneId.systemDefault())
-                                .format(DateTimeFormatter.ofPattern("HH:mm", Locale.ITALY)) +
-                                if (f.forecast) " · previsto" else if (l?.indexOfLast { !it.forecast } == dpcIndex) " · ultimo dato" else ""
+                            at != null -> at + if (l?.indexOfLast { !it.forecast } == dpcIndex) " · ultimo dato" else ""
                             else -> ""
                         }
                     }
@@ -741,10 +612,9 @@ fun RadarScreen() {
                         Modifier.size(44.dp).clip(CircleShape).background(c.card2).clickable {
                             playing = false
                             Tiles.clearFailed()
-                            when {
-                                mode == RadarMode.DPC -> if (!fake) scope.launch { DpcCache.ensure(force = true) }
-                                isIcon2i -> { HiResCache.clear(); reload++ }
-                                else -> reload++
+                            when (mode) {
+                                RadarMode.DPC -> if (!fake) scope.launch { DpcCache.ensure(force = true) }
+                                RadarMode.MODEL -> { HiResCache.clear(); reload++ }
                             }
                         },
                         contentAlignment = Alignment.Center,
@@ -756,10 +626,9 @@ fun RadarScreen() {
                         onValueChange = { v ->
                             playing = false
                             val r = v.roundToInt()
-                            when {
-                                mode == RadarMode.MODEL && isIcon2i -> { i2Index = r }
-                                mode == RadarMode.MODEL -> { hour = r }
-                                mode == RadarMode.DPC -> dpcIndex = r
+                            when (mode) {
+                                RadarMode.MODEL -> hdIndex = r
+                                RadarMode.DPC -> dpcIndex = r
                             }
                         },
                         valueRange = 0f..(count - 1).toFloat(),
@@ -780,8 +649,7 @@ fun RadarScreen() {
                         model == "gfs" -> "GFS: NOAA"
                         model == "iconeu" || model == "icond2" -> "ICON: Deutscher Wetterdienst"
                         model == "ecmwf" -> "ECMWF open data (CC-BY 4.0)"
-                        isIcon2i -> "ICON-2I: ItaliaMeteo / ARPAE"
-                        else -> "Dati Open-Meteo"
+                        else -> "ICON-2I: ItaliaMeteo / ARPAE"
                     } + if (showLightning) " · Fulmini: © EUMETSAT" else "",
                     color = c.inkDim, fontSize = 11.sp,
                 )
@@ -833,40 +701,4 @@ private fun Legend(layer: MapLayer, forecast: Boolean) {
             color = c.ink, fontSize = 12.sp,
         )
     }
-}
-
-/**
- * Disegna la griglia come immagine: i valori vengono interpolati (bilineare)
- * su una griglia 10 volte più fitta, così le zone di pioggia hanno bordi morbidi.
- */
-private fun gridBitmap(g: WeatherRepo.Grid, layer: MapLayer, hour: Int): ImageBitmap? {
-    val vals = g.values[layer.key ?: return null] ?: return null
-    val ny = g.lats.size
-    val nx = g.lons.size
-    if (vals.size < nx * ny || nx < 2 || ny < 2) return null
-    fun v(xi: Int, yi: Int): Double = vals[yi * nx + xi].getOrNull(hour) ?: Double.NaN
-    val f = 10
-    val w = (nx - 1) * f + 1
-    val h = (ny - 1) * f + 1
-    val pixels = IntArray(w * h)
-    val stops = layer.stops
-    for (py in 0 until h) {
-        val gy = py.toDouble() / f
-        val y0 = gy.toInt().coerceAtMost(ny - 2)
-        val ty = gy - y0
-        for (px in 0 until w) {
-            val gx = px.toDouble() / f
-            val x0 = gx.toInt().coerceAtMost(nx - 2)
-            val tx = gx - x0
-            val a = v(x0, y0); val b = v(x0 + 1, y0); val c = v(x0, y0 + 1); val d = v(x0 + 1, y0 + 1)
-            val value = if (a.isNaN() || b.isNaN() || c.isNaN() || d.isNaN()) {
-                listOf(a, b, c, d).filter { !it.isNaN() }.let { l -> if (l.isEmpty()) Double.NaN else l.average() }
-            } else {
-                (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty
-            }
-            // la riga 0 dell'immagine è a nord
-            pixels[(h - 1 - py) * w + px] = if (value.isNaN()) 0 else scale(value, stops).toArgb()
-        }
-    }
-    return imageFromPixels(pixels, w, h)
 }

@@ -199,7 +199,7 @@ object AppUpdate {
     }
 
     fun canInstall(ctx: Context): Boolean =
-        Build.VERSION.SDK_INT < 26 || ctx.packageManager.canRequestPackageInstalls()
+        ctx.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermission(ctx: Context) {
         try {

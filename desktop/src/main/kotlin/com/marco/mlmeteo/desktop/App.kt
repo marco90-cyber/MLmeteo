@@ -105,12 +105,11 @@ fun App() {
 
 @Composable
 private fun NavPane(expanded: Boolean, onToggle: () -> Unit) {
-    val c = LocalAppColors.current
     Column(
         Modifier.width(if (expanded) 220.dp else 56.dp).fillMaxHeight().padding(horizontal = 6.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        NavItem(Icons.Outlined.Menu, "", false, expanded, onToggle)
+        NavItem(Icons.Outlined.Menu, "", false, expanded, onClick = onToggle)
         Spacer(Modifier.height(4.dp))
         Page.entries.filter { it != Page.SETTINGS }.forEach { p ->
             NavItem(p.icon, p.title, Nav.page == p, expanded, badge = p == Page.ALERTS && AppState.alerts.values.any { l -> l.isNotEmpty() }) { Nav.page = p }
@@ -118,15 +117,10 @@ private fun NavPane(expanded: Boolean, onToggle: () -> Unit) {
         Spacer(Modifier.weight(1f))
         NavItem(Page.SETTINGS.icon, Page.SETTINGS.title, Nav.page == Page.SETTINGS, expanded) { Nav.page = Page.SETTINGS }
     }
-    @Suppress("UNUSED_VARIABLE") val unused = c
 }
 
 @Composable
-private fun NavItem(icon: ImageVector, label: String, selected: Boolean, expanded: Boolean, onClick: () -> Unit) =
-    NavItem(icon, label, selected, expanded, false, onClick)
-
-@Composable
-private fun NavItem(icon: ImageVector, label: String, selected: Boolean, expanded: Boolean, badge: Boolean, onClick: () -> Unit) {
+private fun NavItem(icon: ImageVector, label: String, selected: Boolean, expanded: Boolean, badge: Boolean = false, onClick: () -> Unit) {
     val c = LocalAppColors.current
     val src = remember { MutableInteractionSource() }
     val hovered by src.collectIsHoveredAsState()

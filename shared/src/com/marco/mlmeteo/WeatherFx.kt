@@ -123,7 +123,7 @@ fun sceneOf(cur: Current): Scene {
     val sky = skyOf(cur.code)
     val dry = sky == Sky.CLEAR || sky == Sky.PARTLY || sky == Sky.CLOUDY
     return Scene(
-        sky, cur.isDay, if (cur.precip.ok()) cur.precip else 0.0,
+        sky, cur.isDay, cur.precip.orZero(),
         hail = cur.code == 96 || cur.code == 99,
         hot = dry && cur.temp.ok() && cur.temp >= 35,
         frost = cur.code == 48 || ((dry || sky == Sky.FOG) && cur.temp.ok() && cur.temp <= -3),

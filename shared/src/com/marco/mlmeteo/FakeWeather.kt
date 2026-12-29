@@ -115,7 +115,7 @@ object FakeWeather {
     fun marine(): Marine {
         val sc = fixed()
         val wave = if (sc == null) 1.4 else (sc.wind / 18.0).coerceAtLeast(0.05)
-        return Marine(wave, 4.0 + wave, 290.0, if (sc != null && sc.temp < 5) 9.0 else 19.0)
+        return Marine(wave, 4.0 + wave, if (sc != null && sc.temp < 5) 9.0 else 19.0)
     }
 
     /** Una allerta per ogni colore, sempre marcata "PROVA". */

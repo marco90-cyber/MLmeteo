@@ -2,7 +2,6 @@ package com.marco.mlmeteo
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -15,7 +14,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
@@ -124,9 +122,9 @@ object DpcRadar {
 
     // ------------------------------------------------------------------ TIFF
 
-    class Raster(val w: Int, val h: Int, val data: FloatArray, val originX: Double, val originY: Double, val px: Double, val py: Double)
+    private class Raster(val w: Int, val h: Int, val data: FloatArray, val originX: Double, val originY: Double, val px: Double, val py: Double)
 
-    fun decodeTiff(b: ByteArray): Raster {
+    private fun decodeTiff(b: ByteArray): Raster {
         val le = b[0] == 'I'.code.toByte()
         val bb = ByteBuffer.wrap(b).order(if (le) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN)
         val ifd = bb.getInt(4)
@@ -254,7 +252,7 @@ object DpcRadar {
     // ------------------------------------------------------------------ proiezione
 
     /** Per ogni pixel della griglia di uscita, l'indice del pixel radar (o -1). */
-    val mapping: IntArray by lazy { buildMapping(1200, 1400, -600000.0, 650000.0, 1000.0, 1000.0) }
+    private val mapping: IntArray by lazy { buildMapping(1200, 1400, -600000.0, 650000.0, 1000.0, 1000.0) }
 
     private fun buildMapping(sw: Int, sh: Int, ox: Double, oy: Double, px: Double, py: Double): IntArray {
         val a = 6378137.0
@@ -310,11 +308,11 @@ object DpcRadar {
         return q
     }
 
-    fun mmh(q: Int): Double = 2.0.pow(q / Q_SCALE) - 1
+    private fun mmh(q: Int): Double = 2.0.pow(q / Q_SCALE) - 1
 
     // ------------------------------------------------------------------ colori
 
-    val colorStops = listOf(
+    private val colorStops = listOf(
         0.1 to Color(0xAA9BE7FF), 0.5 to Color(0xCC00C8FF), 1.0 to Color(0xDD0096FF), 2.0 to Color(0xDD00B400),
         5.0 to Color(0xEE00E600), 10.0 to Color(0xEEFFFF00), 20.0 to Color(0xEEFF9600), 40.0 to Color(0xEEFF0000),
         70.0 to Color(0xEEC800FF),
@@ -324,17 +322,7 @@ object DpcRadar {
         IntArray(256) { q ->
             when (q) {
                 0, 255 -> 0
-                else -> {
-                    val v = mmh(q)
-                    var col = colorStops.first().second
-                    for (k in 1 until colorStops.size) {
-                        val (a, ca) = colorStops[k - 1]
-                        val (b, cb) = colorStops[k]
-                        if (v <= b) { col = lerp(ca, cb, ((v - a) / (b - a)).toFloat().coerceIn(0f, 1f)); break }
-                        col = cb
-                    }
-                    col.toArgb()
-                }
+                else -> colorAt(mmh(q), colorStops).toArgb()
             }
         }
     }
@@ -460,6 +448,3 @@ object DpcRadar {
         return out
     }
 }
-
-@Suppress("unused")
-private fun deg(x: Double) = x * 180 / PI

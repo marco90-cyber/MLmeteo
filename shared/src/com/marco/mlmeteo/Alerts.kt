@@ -1,6 +1,7 @@
 package com.marco.mlmeteo
 
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -11,6 +12,7 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.text.Normalizer
 import java.util.Locale
 
@@ -27,6 +29,9 @@ data class Alert(
     /** Tipo di fenomeno: "wind", "rain" o vuoto. */
     val kind: String = "",
 )
+
+/** Colore del livello: giallo, arancione o rosso. */
+fun alertColor(level: Int): Color = when (level) { 3 -> Color(0xFFE53935); 2 -> Color(0xFFFB8C00); else -> Color(0xFFFDD835) }
 
 fun levelName(level: Int) = when (level) { 1 -> "gialla"; 2 -> "arancione"; 3 -> "rossa"; else -> "" }
 
@@ -53,7 +58,16 @@ object AlertsRepo {
      * [failed]: fonti che non hanno risposto (le allerte mostrate possono essere vecchie);
      * [lastOkAt]: ora dell'ultimo controllo riuscito di tutte le fonti (0 = mai).
      */
-    class Status(val failed: List<String>, val checkedAt: Long, val lastOkAt: Long, val errors: Map<String, String> = emptyMap())
+    class Status(val failed: List<String>, val lastOkAt: Long, private val errors: Map<String, String>) {
+        /** Fonti che non rispondono, con il motivo ("MeteoAlarm non risponde (MeteoAlarm: timeout)."). */
+        fun failedText(): String {
+            val why = failed.mapNotNull { n -> errors[n]?.let { "$n: $it" } }.joinToString("; ")
+            return failed.joinToString(" e ") + " non risponde" + (if (why.isEmpty()) "" else " ($why)") + "."
+        }
+
+        /** Ora dell'ultimo controllo riuscito (HH:mm), null se non ce n'è mai stato uno. */
+        fun lastOkTime(): String? = if (lastOkAt > 0) localDateTime(lastOkAt).format(DateTimeFormatter.ofPattern("HH:mm")) else null
+    }
 
     val status = mutableStateMapOf<String, Status>()
 
@@ -110,7 +124,7 @@ object AlertsRepo {
         val t = System.currentTimeMillis()
         // con errori si riprova presto (2 minuti), altrimenti dopo 30
         cache[p.id] = Cached(t, if (failed.isEmpty()) 30 * 60_000 else 2 * 60_000, list)
-        status[p.id] = Status(failed, t, if (failed.isEmpty()) t else sources.mapNotNull { lastOk[it] }.minOrNull() ?: 0L, errors)
+        status[p.id] = Status(failed, if (failed.isEmpty()) t else sources.mapNotNull { lastOk[it] }.minOrNull() ?: 0L, errors)
         list
     }
 
@@ -176,7 +190,7 @@ object AlertsRepo {
         if (System.currentTimeMillis() - dpcCheckedAt > 60 * 60_000 || dpcZones.isEmpty()) {
             val stamp = latestStamp() ?: throw IOException("Bollettino della Protezione Civile non trovato")
             if (stamp != dpcStamp || dpcZones.isEmpty()) {
-                val d = LocalDate.parse(stamp.substring(0, 8), java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+                val d = LocalDate.parse(stamp.substring(0, 8), DateTimeFormatter.BASIC_ISO_DATE)
                 val m = HashMap<LocalDate, List<DpcZone>>()
                 try { m[d] = loadZones(stamp, "today") } catch (e: Exception) { }
                 try { m[d.plusDays(1)] = loadZones(stamp, "tomorrow") } catch (e: Exception) { }

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 object Prefs {
     private const val NAME = "mlmeteo"
@@ -51,14 +53,7 @@ object Prefs {
         val keys = if (withKeys) loadKeys(ctx) else (keyCache ?: emptyMap())
         return Settings(
             sourceId = p.getString("sourceId", d.sourceId) ?: d.sourceId,
-            radarId = p.getString("radarId", d.radarId) ?: d.radarId,
-            radarModel = (p.getString("radarModel", d.radarModel) ?: d.radarModel).let {
-                when (it) {
-                    "icon2i", "wrf", "gfs", "iconeu", "icond2", "ecmwf", "multi" -> it
-                    "icon_seamless" -> "iconeu"
-                    else -> d.radarModel
-                }
-            },
+            radarModel = validRadarModel(p.getString("radarModel", d.radarModel) ?: d.radarModel),
             icon2iHours = p.getInt("icon2iHours", d.icon2iHours),
             mapBrightness = p.getInt("mapBrightness", d.mapBrightness).coerceIn(30, 100),
             animations = p.getString("animations", d.animations) ?: d.animations,
@@ -122,7 +117,6 @@ object Prefs {
         }
         sp(ctx).edit()
             .putString("sourceId", s.sourceId)
-            .putString("radarId", s.radarId)
             .putString("radarModel", s.radarModel)
             .putInt("mapBrightness", s.mapBrightness)
             .putInt("icon2iHours", s.icon2iHours)
@@ -193,6 +187,9 @@ object Prefs {
         sp(ctx).edit().putString("places", a.toString()).apply()
     }
 
+    /** Tutte le località (GPS per prima, se attivo), senza passare da [AppState]: per widget e lavori in background. */
+    fun loadAllPlaces(ctx: Context, s: Settings): List<Place> = listOfNotNull(loadGps(ctx).takeIf { s.useGps }) + loadPlaces(ctx)
+
     fun loadGps(ctx: Context): Place? {
         val p = sp(ctx)
         if (!p.contains("gpsLat")) return null
@@ -252,7 +249,7 @@ object ForecastStore {
             c.dd("dew"), c.dd("ws"), c.dd("wd"), c.dd("wg"), c.dd("p"), c.dd("vis"), c.dd("uv"), c.dd("pr"))
         fun readHours(ha: JSONArray) = (0 until ha.length()).map { i ->
             val h = ha.getJSONObject(i)
-            Hour(java.time.LocalDateTime.parse(h.getString("t")), h.dd("temp"), h.optInt("code", 3), h.optBoolean("day", true), h.dd("pp"), h.dd("pr"),
+            Hour(LocalDateTime.parse(h.getString("t")), h.dd("temp"), h.optInt("code", 3), h.optBoolean("day", true), h.dd("pp"), h.dd("pr"),
                 if (h.has("ws")) h.dd("ws") else Double.NaN, if (h.has("wd")) h.dd("wd") else Double.NaN, if (h.has("wg")) h.dd("wg") else Double.NaN,
                 if (h.has("fl")) h.dd("fl") else Double.NaN)
         }
@@ -261,11 +258,11 @@ object ForecastStore {
         val da = o.getJSONArray("days")
         val days = (0 until da.length()).map { i ->
             val x = da.getJSONObject(i)
-            Day(java.time.LocalDate.parse(x.getString("d")), x.optInt("code", 3), x.dd("max"), x.dd("min"), x.dd("pp"), x.dd("ps"),
-                x.optString("sr").takeIf { it.isNotBlank() }?.let { java.time.LocalDateTime.parse(it) },
-                x.optString("ss").takeIf { it.isNotBlank() }?.let { java.time.LocalDateTime.parse(it) }, x.dd("uv"))
+            Day(LocalDate.parse(x.getString("d")), x.optInt("code", 3), x.dd("max"), x.dd("min"), x.dd("pp"), x.dd("ps"),
+                x.optString("sr").takeIf { it.isNotBlank() }?.let { LocalDateTime.parse(it) },
+                x.optString("ss").takeIf { it.isNotBlank() }?.let { LocalDateTime.parse(it) }, x.dd("uv"))
         }
-        return Forecast(cur, hours, days, o.optString("source"), o.optLong("at"), java.time.LocalDateTime.parse(o.getString("now")),
+        return Forecast(cur, hours, days, o.optString("source"), o.optLong("at"), LocalDateTime.parse(o.getString("now")),
             o.optInt("cf", -1), if (o.has("sp")) o.dd("sp") else Double.NaN, past)
     }
 }

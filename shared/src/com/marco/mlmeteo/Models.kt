@@ -88,7 +88,7 @@ fun pollenText(g: Double): String = when {
 }
 
 /** Mare: altezza e periodo delle onde e temperatura dell'acqua (solo località sulla costa). */
-data class Marine(val waveHeight: Double, val wavePeriod: Double, val waveDir: Double, val seaTemp: Double)
+data class Marine(val waveHeight: Double, val wavePeriod: Double, val seaTemp: Double)
 
 fun seaState(h: Double): String = when {
     !h.ok() -> "—"
@@ -115,6 +115,24 @@ data class Place(
 )
 
 fun Double.ok() = !isNaN()
+
+/** Il valore, o 0 se manca. */
+fun Double.orZero() = if (isNaN()) 0.0 else this
+
+/** La località principale (con la campanella) tra quelle salvate. */
+fun List<Place>.pickMain(s: Settings): Place? = firstOrNull { it.id == s.mainPlaceId } ?: firstOrNull()
+
+/** Millimetri totali nelle ore indicate. */
+fun List<Hour>.totalRain(): Double = sumOf { it.precip.orZero() }
+
+/** Millimetri dell'ora più piovosa; almeno 2, così nei grafici una pioviggine non riempie tutta l'altezza. */
+fun List<Hour>.rainScale(): Double = maxOf { it.precip.orZero() }.coerceAtLeast(2.0)
+
+/** Probabilità di pioggia più alta (%), null se la fonte non la dà. */
+fun List<Hour>.maxRainProb(): Double? = map { it.precipProb }.filter { it.ok() }.maxOrNull()
+
+/** Ora locale della località adesso (la previsione può essere stata scaricata ore fa). */
+fun Forecast.nowThere(): LocalDateTime = localNow.plusSeconds((System.currentTimeMillis() - fetchedAt) / 1000)
 
 // ------------------------------------------------------------------ codici meteo WMO
 
@@ -241,4 +259,33 @@ fun uvText(uv: Double): String = when {
     uv < 8 -> "Alto"
     uv < 11 -> "Molto alto"
     else -> "Estremo"
+}
+
+fun humidityText(h: Double): String = when {
+    !h.ok() -> ""
+    h < 30 -> "Secca"
+    h < 60 -> "Normale"
+    h < 85 -> "Umida"
+    else -> "Molto umida"
+}
+
+fun pressureText(hpa: Double): String = when {
+    !hpa.ok() -> ""
+    hpa < 1000 -> "Bassa"
+    hpa > 1025 -> "Alta"
+    else -> "Normale"
+}
+
+fun visibilityText(m: Double): String = when {
+    !m.ok() -> ""
+    m < 1000 -> "Nebbia fitta"
+    m < 5000 -> "Foschia"
+    m < 20000 -> "Buona"
+    else -> "Ottima"
+}
+
+/** Gravità di un codice meteo, dal sereno al temporale: serve a scegliere il tempo peggiore del giorno. */
+internal fun severity(code: Int): Int = when (skyOf(code)) {
+    Sky.CLEAR -> 0; Sky.PARTLY -> 1; Sky.CLOUDY -> 2; Sky.FOG -> 3
+    Sky.DRIZZLE -> 4; Sky.RAIN -> 5; Sky.SNOW -> 6; Sky.STORM -> 7
 }

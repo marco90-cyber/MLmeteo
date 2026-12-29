@@ -3,9 +3,6 @@ package com.marco.mlmeteo
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -15,6 +12,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -23,7 +21,7 @@ import kotlin.math.sqrt
 
 /** Trasforma i valori (uno per pixel) in colori, con le linee di livello per isobare e 850 hPa. */
 object Paint {
-    fun pixels(vals: FloatArray, w: Int, h: Int, layer: MapLayer): IntArray {
+    private fun pixels(vals: FloatArray, w: Int, h: Int, layer: MapLayer): IntArray {
         val stops = layer.stops
         val lo = stops.first().first
         val hi = stops.last().first
@@ -63,6 +61,7 @@ class RegGrid(val ni: Int, val nj: Int, val south: Double, val west: Double, val
     val north get() = south + dlat * (nj - 1)
     val east get() = west + dlon * (ni - 1)
 
+    /** Valore interpolato (bilineare) nel punto; NaN fuori dalla griglia. */
     fun sample(v: FloatArray, lat: Double, lon: Double): Float {
         val fy = (lat - south) / dlat
         val fx = (lon - west) / dlon
@@ -115,16 +114,17 @@ class GridData(
         return grid.render(layer) { lat, lon -> grid.sample(vals, lat, lon) }
     }
 
-    fun windAt(k: Int, lat: Double, lon: Double): Pair<Float, Float>? {
+    private fun windAt(k: Int, lat: Double, lon: Double): Pair<Float, Float>? {
         val us = u?.getOrNull(k) ?: return null
         val vs = v?.getOrNull(k) ?: return null
         val a = grid.sample(us, lat, lon); val b = grid.sample(vs, lat, lon)
         return if (a.isNaN() || b.isNaN()) null else a to b
     }
 
-    fun toHiRes(layer: MapLayer) = HiRes(run, times, grid.north, grid.south, grid.west, grid.east,
-        render = { k, l -> render(k, l) },
-        wind = if (layer == MapLayer.WIND) { k, lat, lon -> windAt(k, lat, lon) } else null)
+    /** Vento nel punto, per le frecce sulla mappa (solo per lo strato del vento). */
+    fun windFn(layer: MapLayer): ((Int, Double, Double) -> Pair<Float, Float>?)? = if (layer == MapLayer.WIND) ::windAt else null
+
+    fun toHiRes(layer: MapLayer) = HiRes(run, times, grid.north, grid.south, grid.west, grid.east, render = ::render, wind = windFn(layer))
 }
 
 /** Area ritagliata dai modelli europei/globali (Italia e mari vicini). */
@@ -135,14 +135,66 @@ private const val CROP_E = 24.0
 
 private fun httpGet(url: String, range: Pair<Long, Long>? = null): ByteArray? = Net.getBytes(url, 20000, 40000, range)
 
-private fun localTime(utc: ZonedDateTime): LocalDateTime = utc.withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime()
-
-/** Valori trasformati e (per le grandezze cumulate) trasformati in intensità orarie. */
-private class Spec(
+/** Variabili da scaricare per uno strato; [tf] converte i valori nell'unità mostrata (null = già pronti). */
+internal class Spec(
     val vars: List<String>,
+    /** Grandezze cumulate dall'inizio della corsa (pioggia, neve): si mostra l'intensità oraria. */
     val accumulated: Boolean = false,
-    val tf: (Float) -> Float = { it },
+    val tf: ((Float) -> Float)? = null,
 )
+
+/**
+ * Scarica lo strato per i passi [steps] (ore dall'inizio della corsa) e lo prepara per il disegno.
+ * [before] è il passo precedente al primo: serve solo per le grandezze cumulate.
+ * [field] legge una variabile a un certo passo (null = manca, e quell'ora si salta).
+ */
+internal suspend fun loadGrid(
+    run: ZonedDateTime, steps: List<Int>, before: Int, sp: Spec, layer: MapLayer, progress: (Int, Int) -> Unit,
+    cleanCache: (List<Int>) -> Unit, field: (step: Int, variable: String) -> Grib.Field?,
+): GridData {
+    val need = if (sp.accumulated && before >= 0) listOf(before) + steps else steps
+    val out = downloadSteps(sp.vars.size, need, progress) { v, st -> field(st, sp.vars[v]) }
+    fun has(st: Int) = sp.vars.indices.all { out.containsKey(it to st) }
+    fun previous(st: Int) = need.lastOrNull { it < st }
+    val ok = steps.filter { st -> has(st) && (!sp.accumulated || st == 0 || previous(st)?.let { has(it) } == true) }
+    if (ok.isEmpty()) throw IOException("Dati non disponibili")
+    withContext(Dispatchers.IO) { cleanCache(need) }
+    return withContext(Dispatchers.Default) {
+        val g = out.getValue(0 to ok.first())
+        val grid = RegGrid(g.ni, g.nj, g.south, g.west, g.dlat, g.dlon)
+        fun raw(v: Int, st: Int) = out.getValue(v to st).values
+        fun converted(v: Int) = ok.map { st -> raw(v, st).let { a -> if (sp.tf == null) a else FloatArray(a.size) { sp.tf.invoke(a[it]) } } }
+        fun hourly(st: Int): FloatArray {
+            val res = FloatArray(grid.ni * grid.nj)
+            val prev = previous(st) ?: return res
+            for (v in sp.vars.indices) {
+                val a = raw(v, st); val p = raw(v, prev)
+                for (i in res.indices) {
+                    val diff = a[i] - p[i]
+                    res[i] += ((sp.tf?.invoke(diff) ?: diff) / (st - prev)).coerceAtLeast(0f)
+                }
+            }
+            return res
+        }
+        val runId = run.format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
+        val times = ok.map { run.plusHours(it.toLong()).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime() }
+        when {
+            sp.accumulated -> GridData(runId, times, grid, ok.map { hourly(it) })
+            layer == MapLayer.WIND -> GridData(runId, times, grid, emptyList(), converted(0), converted(1))
+            else -> GridData(runId, times, grid, converted(0))
+        }
+    }
+}
+
+/** Le ultime [count] corse di un modello che parte ogni [every] ore ed è pronto dopo [delay] ore. */
+internal fun lastRuns(now: ZonedDateTime, every: Int, delay: Long, count: Int): List<ZonedDateTime> {
+    val t = now.minusHours(delay).truncatedTo(ChronoUnit.HOURS)
+    val newest = t.withHour(t.hour / every * every)
+    return List(count) { newest.minusHours(it * every.toLong()) }
+}
+
+/** Ore intere passate dall'inizio della corsa. */
+internal fun hoursSince(run: ZonedDateTime, now: ZonedDateTime): Int = Duration.between(run, now).toHours().toInt().coerceAtLeast(0)
 
 // ------------------------------------------------------------------ DWD: ICON-EU e ICON-D2
 
@@ -155,7 +207,6 @@ private class Spec(
  */
 class Dwd(private val model: String) {
     private val eu = model == "icon-eu"
-    lateinit var cacheDir: File
 
     // griglia regolare di destinazione
     private val south = if (eu) CROP_S else 43.2
@@ -212,7 +263,7 @@ class Dwd(private val model: String) {
     /** Scarica (o legge dalla cache) il campo: un valore per ogni punto del modello. */
     private fun points(run: ZonedDateTime, step: Int, v: String): FloatArray? {
         val u = url(run, step, v)
-        val bytes = cachedGrib(File(cacheDir, "$model/" + key(u))) { httpGet(u) } ?: return null
+        val bytes = cachedGrib(File(modelCacheDir, "$model/" + key(u))) { httpGet(u) } ?: return null
         return try { Grib.values(Grib.first(bytes)) } catch (e: Exception) { null }
     }
 
@@ -250,81 +301,25 @@ class Dwd(private val model: String) {
         return Grib.Field(ni, nj, south, west, cell, cell, out)
     }
 
-    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData = coroutineScope {
+    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData {
         val sp = spec(layer)
         val now = ZonedDateTime.now(ZoneOffset.UTC)
-        // corse ogni 3 ore, pronte circa 3 ore dopo (ICON-D2 dopo 2 ore)
-        var cand = now.minusHours(if (eu) 3 else 2).withMinute(0).withSecond(0).withNano(0)
-        cand = cand.withHour(cand.hour / 3 * 3)
         val maxStep = if (eu) 120 else 48
-        var lastError: Exception? = null
-        repeat(4) {
-            val run = cand
-            cand = cand.minusHours(3)
-            try {
-                val first = (Duration.between(run, now).toMinutes() / 60).toInt().coerceAtLeast(0)
-                val steps = ArrayList<Int>()
-                var s = first
-                while (s <= (first + hours).coerceAtMost(maxStep)) {
-                    steps += s
-                    // ora per ora nelle prime 24 ore, poi ogni 3 ore (meno dati da scaricare)
-                    s = if (s < first + 24 && s < 78) s + 1 else (s / 3 + 1) * 3
-                }
-                withContext(Dispatchers.IO) { field(run, steps.first(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
-                val need = (if (sp.accumulated) listOf((first - 1).coerceAtLeast(0)) + steps else steps).distinct()
-                val total = need.size * sp.vars.size
-                var done = 0
-                val out = HashMap<String, Grib.Field>()
-                val jobs = sp.vars.indices.flatMap { vi -> need.map { vi to it } }
-                for (chunk in jobs.chunked(4)) {
-                    chunk.map { (vi, st) ->
-                        async(Dispatchers.IO) {
-                            val f = field(run, st, sp.vars[vi])
-                            synchronized(out) { if (f != null) out["$vi/$st"] = f; done++ }
-                            progress(done, total)
-                        }
-                    }.awaitAll()
-                }
-                val ok = steps.filter { st ->
-                    sp.vars.indices.all { out.containsKey("$it/$st") } &&
-                        (!sp.accumulated || st == 0 || sp.vars.indices.all { vi -> out.containsKey("$vi/${need.lastOrNull { p -> p < st } ?: -1}") })
-                }
-                if (ok.isEmpty()) throw IOException("Dati non disponibili")
-                withContext(Dispatchers.IO) {
-                    val keep = sp.vars.flatMap { v -> need.map { st -> key(url(run, st, v)) } }.toSet()
-                    File(cacheDir, model).listFiles()?.forEach { if (it.name !in keep) it.delete() }
-                }
-                val g0 = out["0/${ok.first()}"]!!
-                val grid = RegGrid(g0.ni, g0.nj, g0.south, g0.west, g0.dlat, g0.dlon)
-                val data = withContext(Dispatchers.Default) {
-                    fun f(vi: Int, st: Int) = out["$vi/$st"]!!.values
-                    val runId = run.format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
-                    val times = ok.map { localTime(run.plusHours(it.toLong())) }
-                    when {
-                        sp.accumulated -> GridData(runId, times, grid, ok.map { st ->
-                            val prev = need.lastOrNull { it < st }
-                            val res = FloatArray(grid.ni * grid.nj)
-                            if (st > 0 && prev != null) {
-                                val gap = (st - prev).toFloat()
-                                for (vi in sp.vars.indices) {
-                                    val a = f(vi, st); val p = f(vi, prev)
-                                    for (i in res.indices) res[i] += ((a[i] - p[i]) / gap).coerceAtLeast(0f)
-                                }
-                            }
-                            res
-                        })
-                        layer == MapLayer.WIND -> GridData(runId, times, grid, emptyList(),
-                            ok.map { st -> f(0, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } },
-                            ok.map { st -> f(1, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } })
-                        else -> GridData(runId, times, grid, ok.map { st -> f(0, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } })
-                    }
-                }
-                return@coroutineScope data
-            } catch (e: Exception) {
-                lastError = e
+        // corse ogni 3 ore, pronte circa 3 ore dopo (ICON-D2 dopo 2 ore)
+        return firstWorkingRun(lastRuns(now, every = 3, delay = if (eu) 3 else 2, count = 4), "Modello non disponibile") { run ->
+            val first = hoursSince(run, now)
+            val steps = ArrayList<Int>()
+            var s = first
+            while (s <= (first + hours).coerceAtMost(maxStep)) {
+                steps += s
+                // ora per ora nelle prime 24 ore, poi ogni 3 ore (meno dati da scaricare)
+                s = if (s < first + 24 && s < 78) s + 1 else (s / 3 + 1) * 3
             }
+            withContext(Dispatchers.IO) { field(run, steps.first(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
+            loadGrid(run, steps, first - 1, sp, layer, progress,
+                cleanCache = { need -> keepOnly(File(modelCacheDir, model), sp.vars.flatMap { v -> need.map { key(url(run, it, v)) } }.toSet()) },
+            ) { st, v -> field(run, st, v) }
         }
-        throw lastError ?: IOException("Modello non disponibile")
     }
 }
 
@@ -339,8 +334,6 @@ object IconD2 { val m = Dwd("icon-d2") }
  * l'app scarica solo i campi che servono (richieste HTTP Range).
  */
 object Ecmwf {
-    lateinit var cacheDir: File
-
     val layers = listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD,
         MapLayer.CLOUD_LOW, MapLayer.CLOUD_MID, MapLayer.CLOUD_HIGH, MapLayer.SNOW, MapLayer.PRESSURE, MapLayer.CAPE, MapLayer.T850)
 
@@ -386,11 +379,11 @@ object Ecmwf {
     private fun jsonStr(line: String, k: String) = Regex("\"$k\": *\"([^\"]*)\"").find(line)?.groupValues?.get(1)
     private fun jsonNum(line: String, k: String) = Regex("\"$k\": *(\\d+)").find(line)?.groupValues?.get(1)?.toLong()
 
+    private fun key(run: ZonedDateTime, step: Int, v: String) = cacheKey(base(run, step, v) + v) + ".grib"
+
     private fun field(run: ZonedDateTime, step: Int, v: String): Grib.Field? {
         val (param, lev) = if (v.contains('@')) v.split('@').let { it[0] to it[1] } else v to null
-        val name = cacheKey(base(run, step, v) + v) + ".grib"
-        val f = File(cacheDir, "ecmwf/$name")
-        val bytes = cachedGrib(f) {
+        val bytes = cachedGrib(File(modelCacheDir, "ecmwf/" + key(run, step, v))) {
             val idx = index(run, step, v) ?: return null
             val line = idx.firstOrNull { l ->
                 jsonStr(l, "param") == param && (if (lev == null) jsonStr(l, "levtype") == "sfc" else jsonStr(l, "levelist") == lev)
@@ -405,73 +398,18 @@ object Ecmwf {
         }
     }
 
-    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData = coroutineScope {
+    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData {
         val sp = spec(layer)
         val now = ZonedDateTime.now(ZoneOffset.UTC)
         // corse 00 e 12 UTC; i file a 0,1° sono completi circa 10 ore dopo
-        var cand = now.minusHours(10).withMinute(0).withSecond(0).withNano(0)
-        cand = cand.withHour(cand.hour / 12 * 12)
-        var lastError: Exception? = null
-        repeat(3) {
-            val run = cand
-            cand = cand.minusHours(12)
-            try {
-                val elapsed = (Duration.between(run, now).toMinutes() / 60).toInt().coerceAtLeast(0)
-                val first = elapsed / 3 * 3
-                val steps = ArrayList<Int>()
-                var s = first
-                while (s <= (first + hours).coerceAtMost(144)) { steps += s; s += 3 }
-                if (steps.size < 2) steps += first + 3
-                withContext(Dispatchers.IO) { index(run, steps.last(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
-                val need = (if (sp.accumulated && first > 0) listOf(first - 3) + steps else steps).distinct()
-                val total = need.size * sp.vars.size
-                var done = 0
-                val out = HashMap<String, Grib.Field>()
-                val jobs = sp.vars.indices.flatMap { vi -> need.map { vi to it } }
-                for (chunk in jobs.chunked(4)) {
-                    chunk.map { (vi, st) ->
-                        async(Dispatchers.IO) {
-                            val f = field(run, st, sp.vars[vi])
-                            synchronized(out) { if (f != null) out["$vi/$st"] = f; done++ }
-                            progress(done, total)
-                        }
-                    }.awaitAll()
-                }
-                val ok = steps.filter { st ->
-                    sp.vars.indices.all { out.containsKey("$it/$st") } &&
-                        (!sp.accumulated || st == 0 || out.containsKey("0/${st - 3}"))
-                }
-                if (ok.isEmpty()) throw IOException("Dati ECMWF non disponibili")
-                withContext(Dispatchers.IO) {
-                    val keep = sp.vars.flatMap { v -> need.map { st -> (base(run, st, v) + v).hashCode().toLong().and(0xffffffffL).toString(16) + ".grib" } }.toSet()
-                    File(cacheDir, "ecmwf").listFiles()?.forEach { if (it.name !in keep) it.delete() }
-                }
-                val g0 = out["0/${ok.first()}"]!!
-                val grid = RegGrid(g0.ni, g0.nj, g0.south, g0.west, g0.dlat, g0.dlon)
-                val data = withContext(Dispatchers.Default) {
-                    fun f(vi: Int, st: Int) = out["$vi/$st"]!!.values
-                    val runId = run.format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
-                    val times = ok.map { localTime(run.plusHours(it.toLong())) }
-                    when {
-                        sp.accumulated -> GridData(runId, times, grid, ok.map { st ->
-                            val res = FloatArray(grid.ni * grid.nj)
-                            if (st > 0) {
-                                val a = f(0, st); val p = f(0, st - 3)
-                                for (i in res.indices) res[i] = (sp.tf(a[i] - p[i]) / 3f).coerceAtLeast(0f)
-                            }
-                            res
-                        })
-                        layer == MapLayer.WIND -> GridData(runId, times, grid, emptyList(),
-                            ok.map { st -> f(0, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } },
-                            ok.map { st -> f(1, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } })
-                        else -> GridData(runId, times, grid, ok.map { st -> f(0, st).let { a -> FloatArray(a.size) { sp.tf(a[it]) } } })
-                    }
-                }
-                return@coroutineScope data
-            } catch (e: Exception) {
-                lastError = e
-            }
+        return firstWorkingRun(lastRuns(now, every = 12, delay = 10, count = 3), "ECMWF non disponibile") { run ->
+            val first = hoursSince(run, now) / 3 * 3
+            val last = maxOf((first + hours).coerceAtMost(144), first + 3)
+            val steps = (first..last step 3).toList()
+            withContext(Dispatchers.IO) { index(run, steps.last(), sp.vars[0]) } ?: throw IOException("Corsa non ancora disponibile")
+            loadGrid(run, steps, first - 3, sp, layer, progress,
+                cleanCache = { need -> keepOnly(File(modelCacheDir, "ecmwf"), sp.vars.flatMap { v -> need.map { key(run, it, v) } }.toSet()) },
+            ) { st, v -> field(run, st, v) }
         }
-        throw lastError ?: IOException("ECMWF non disponibile")
     }
 }

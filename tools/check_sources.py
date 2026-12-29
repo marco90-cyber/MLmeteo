@@ -105,18 +105,6 @@ def dpc():
     return "ultimo dato %d min fa" % age
 
 check("radar Protezione Civile", dpc)
-check("RainViewer", lambda: "%d immagini" % len(json.loads(get("https://api.rainviewer.com/public/weather-maps.json"))["radar"]["past"]))
-
-def ls_dwd(model):
-    r = run_at(6, 3)
-    html = get("https://opendata.dwd.de/weather/nwp/%s/grib/%02d/tot_prec/" % (model, r.hour)).decode()
-    f = re.findall(r'href="([^"]+bz2)"', html)
-    return "%d file, es. %s" % (len(f), " ".join([x for x in f if "_006_" in x][:3] or f[-2:]))
-
-check("elenco ICON-EU", lambda: ls_dwd("icon-eu"))
-check("elenco ICON-D2", lambda: ls_dwd("icon-d2"))
-check("meteoswiss ch2", lambda: openmeteo("meteoswiss_icon_ch2"))
-check("kma gdps", lambda: openmeteo("kma_gdps"))
 
 text = "\n".join(out)
 print(text)

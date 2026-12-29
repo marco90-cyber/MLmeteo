@@ -107,9 +107,6 @@ val WidgetSizeKeys = listOf(
     "daysText" to "Prossimi giorni: testo",
 )
 
-/** Azioni al tocco. */
-val WidgetTaps = listOf("app" to "Apri l'app", "radar" to "Apri il radar", "refresh" to "Aggiorna")
-
 object WidgetStore {
     private const val PREFS = "mlmeteo_widgets"
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

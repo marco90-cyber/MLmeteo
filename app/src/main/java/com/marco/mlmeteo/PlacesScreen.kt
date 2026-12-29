@@ -6,32 +6,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.zIndex
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -49,23 +35,37 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun PlacesScreen() {
@@ -120,7 +120,7 @@ fun PlacesScreen() {
         val s = AppState.settings
         val gps = AppState.gpsPlace
         if (s.useGps) {
-            if (gps != null) PlaceCard(gps, -1, s.mainPlaceId == "gps")
+            if (gps != null) PlaceCard(gps, s.mainPlaceId == "gps")
             else Hint(AppState.gpsStatus.ifBlank { "Posizione GPS non ancora disponibile." })
         }
         ReorderablePlaces(scroll, s.mainPlaceId)
@@ -239,16 +239,17 @@ private fun ReorderablePlaces(scroll: ScrollState, mainId: String?) {
                     label = "shift",
                 )
                 val lift by animateFloatAsState(if (isDragged) 1f else 0f, label = "lift")
+                fun drag(change: PointerInputChange, amount: Offset) {
+                    change.consume()
+                    dragOffset += amount.y; fingerY += amount.y
+                    retarget()
+                }
                 val handle = Modifier.pointerInput(p.id) {
                     detectDragGestures(
                         onDragStart = { _ -> start(p.id, (tops[p.id] ?: 0f) + (heights[p.id] ?: 0) / 2f) },
                         onDragEnd = { end(true) },
                         onDragCancel = { end(false) },
-                    ) { change, amount ->
-                        change.consume()
-                        dragOffset += amount.y; fingerY += amount.y
-                        retarget()
-                    }
+                    ) { change, amount -> drag(change, amount) }
                 }
                 Box(
                     Modifier
@@ -273,14 +274,10 @@ private fun ReorderablePlaces(scroll: ScrollState, mainId: String?) {
                                 onDragStart = { off -> start(p.id, (tops[p.id] ?: 0f) + off.y) },
                                 onDragEnd = { end(true) },
                                 onDragCancel = { end(false) },
-                            ) { change, amount ->
-                                change.consume()
-                                dragOffset += amount.y; fingerY += amount.y
-                                retarget()
-                            }
+                            ) { change, amount -> drag(change, amount) }
                         }
                 ) {
-                    PlaceCard(p, i, mainId == p.id, handle, clickEnabled = dragId == null)
+                    PlaceCard(p, mainId == p.id, handle, clickEnabled = dragId == null)
                 }
             }
         }
@@ -288,7 +285,7 @@ private fun ReorderablePlaces(scroll: ScrollState, mainId: String?) {
 }
 
 @Composable
-private fun PlaceCard(p: Place, index: Int, main: Boolean, handle: Modifier? = null, clickEnabled: Boolean = true) {
+private fun PlaceCard(p: Place, main: Boolean, handle: Modifier? = null, clickEnabled: Boolean = true) {
     val c = LocalAppColors.current
     val s = AppState.settings
     val f = AppState.forecasts[p.id]

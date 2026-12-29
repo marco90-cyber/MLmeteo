@@ -3,6 +3,10 @@ package com.marco.mlmeteo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -11,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Immutable
@@ -33,7 +38,7 @@ val LocalAppColors = staticCompositionLocalOf<AppColors> { error("AppColors non 
  * Stile dell'interfaccia: Material You (Android), Fluent (Windows 11) o Vetro scuro
  * (come la bozza per Windows: ardesia scura, schede compatte con bordo leggero).
  */
-data class UiStyle(val id: String, val radius: androidx.compose.ui.unit.Dp, val groupRadius: androidx.compose.ui.unit.Dp, val border: Color?)
+data class UiStyle(val id: String, val radius: Dp, val groupRadius: Dp, val border: Color?)
 
 val UiStyles = listOf(
     Triple("material", "Material You", "Schede arrotondate, colori dallo sfondo"),
@@ -44,15 +49,25 @@ val UiStyles = listOf(
 val LocalUiStyle = staticCompositionLocalOf { UiStyle("material", 24.dp, 28.dp, null) }
 
 /** Forma e fondo di una scheda secondo lo stile scelto. */
-@androidx.compose.runtime.Composable
+@Composable
 fun Modifier.uiCard(color: Color? = null, group: Boolean = false): Modifier {
     val st = LocalUiStyle.current
     val c = LocalAppColors.current
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(if (group) st.groupRadius else st.radius)
-    var m = this.clip(shape).background(color ?: c.card)
-    if (st.border != null) m = m.border(1.dp, st.border, shape)
-    return m
+    val shape = RoundedCornerShape(if (group) st.groupRadius else st.radius)
+    val m = this.clip(shape).background(color ?: c.card)
+    return if (st.border != null) m.border(1.dp, st.border, shape) else m
 }
+
+/** Colori di Material 3 presi da quelli dell'app: così anche dialoghi, cursori e pulsanti seguono il tema. */
+fun materialColors(c: AppColors, surface: Color): ColorScheme = (if (c.dark) darkColorScheme() else lightColorScheme()).copy(
+    primary = c.accent, onPrimary = if (c.dark) Color(0xFF16151C) else Color.White, surfaceTint = c.accent,
+    primaryContainer = c.accentContainer, onPrimaryContainer = c.onAccentContainer,
+    secondaryContainer = c.accentContainer, onSecondaryContainer = c.onAccentContainer,
+    background = c.bg, onBackground = c.ink, surface = surface, onSurface = c.ink,
+    surfaceVariant = c.card2, onSurfaceVariant = c.inkDim,
+    surfaceContainerHigh = c.card, surfaceContainer = c.card, surfaceContainerHighest = c.card2,
+    outline = c.outline, outlineVariant = c.outline,
+)
 
 /** Applica lo stile ai colori. */
 fun styleColors(id: String, c: AppColors): AppColors = when (id) {
@@ -72,8 +87,9 @@ fun styleColors(id: String, c: AppColors): AppColors = when (id) {
     else -> c
 }
 
-fun uiStyleOf(id: String) = when (id) {
-    "fluent" -> UiStyle("fluent", 8.dp, 8.dp, null)
+/** Stile scelto; Fluent prende il bordo dai colori del tema. */
+fun uiStyleOf(id: String, c: AppColors) = when (id) {
+    "fluent" -> UiStyle("fluent", 8.dp, 8.dp, c.outline)
     "glass" -> UiStyle("glass", 14.dp, 16.dp, Color.White.copy(alpha = 0.06f))
     else -> UiStyle("material", 24.dp, 28.dp, null)
 }

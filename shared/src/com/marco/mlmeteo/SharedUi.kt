@@ -29,7 +29,6 @@ class LruCache<K, V>(private val max: Int) {
     @Synchronized fun get(k: K): V? = map[k]
     @Synchronized fun put(k: K, v: V): V? = map.put(k, v)
     @Synchronized fun remove(k: K): V? = map.remove(k)
-    @Synchronized fun evictAll() = map.clear()
 }
 
 @Composable

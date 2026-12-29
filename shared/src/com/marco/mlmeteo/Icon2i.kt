@@ -3,18 +3,11 @@ package com.marco.mlmeteo
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.time.LocalDateTime
-import kotlin.math.pow
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -27,190 +20,71 @@ import kotlin.math.sqrt
  */
 object Icon2i {
     private const val BASE = "https://meteohub.agenziaitaliameteo.it/nwp/ICON_2I_RUC"
-    const val NI = 761
-    const val NJ = 761
-    const val LAT0 = 33.7
-    const val DLAT = 0.02
-    const val LON0 = 3.0
-    const val DLON = 0.025
-    val LAT1 = LAT0 + DLAT * (NJ - 1)
-    val LON1 = LON0 + DLON * (NI - 1)
+    private const val NI = 761
+    private const val NJ = 761
+    private const val LAT0 = 33.7
+    private const val DLAT = 0.02
+    private const val LON0 = 3.0
+    private const val DLON = 0.025
+    private val LAT1 = LAT0 + DLAT * (NJ - 1)
+    private val LON1 = LON0 + DLON * (NI - 1)
+
+    val layers = listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD,
+        MapLayer.CLOUD_LOW, MapLayer.CLOUD_MID, MapLayer.CLOUD_HIGH, MapLayer.SNOW, MapLayer.LPI,
+        MapLayer.PRESSURE, MapLayer.CAPE, MapLayer.T850, MapLayer.SNOWLINE, MapLayer.SNOW_DEPTH)
 
     fun contains(lat: Double, lon: Double) = lat in (LAT0 + 0.3)..(LAT1 - 0.3) && lon in (LON0 + 0.3)..(LON1 - 0.3)
 
-    /** Un campo per ogni ora. [u] e [v] solo per il vento (km/h). */
-    class Data(
-        val run: String,
-        val times: List<LocalDateTime>,
-        val values: List<FloatArray>,
-        val u: List<FloatArray>? = null,
-        val v: List<FloatArray>? = null,
-    )
+    private val hub = Meteohub(BASE, "ICON-2I", "icon2i", "", 40)
 
-    lateinit var cacheDir: File
-
-    private val hub = Meteohub(BASE, "ICON-2I", "icon2i", "", 40) { cacheDir }
-
-    private fun message(url: String, index: Int): FloatArray? {
-        val bytes = hub.messageBytes(url, index) ?: return null
-        return try { Grib.decode(Grib.first(bytes)).values.takeIf { it.size == NI * NJ } } catch (e: Exception) { decode(bytes) }
+    private fun spec(layer: MapLayer): Spec = when (layer) {
+        MapLayer.RAIN -> Spec(listOf("TOT_PREC"), accumulated = true)
+        MapLayer.SNOW -> Spec(listOf("SNOW_GSP", "SNOW_CON"), accumulated = true)
+        MapLayer.TEMP -> Spec(listOf("T_2M")) { it - 273.15f }
+        MapLayer.WIND -> Spec(listOf("U_10M", "V_10M")) { it * 3.6f }
+        MapLayer.GUST -> Spec(listOf("VMAX_10M")) { it * 3.6f }
+        MapLayer.CLOUD -> Spec(listOf("CLCT"))
+        MapLayer.CLOUD_LOW -> Spec(listOf("CLCL"))
+        MapLayer.CLOUD_MID -> Spec(listOf("CLCM"))
+        MapLayer.CLOUD_HIGH -> Spec(listOf("CLCH"))
+        MapLayer.LPI -> Spec(listOf("LPI"))
+        MapLayer.PRESSURE -> Spec(listOf("PMSL")) { it / 100f }
+        MapLayer.CAPE -> Spec(listOf("CAPE_ML"))
+        MapLayer.T850 -> Spec(listOf("T@850")) { it - 273.15f }
+        MapLayer.SNOWLINE -> Spec(listOf("SNOWLMT")) { if (it < 0) Float.NaN else it }
+        MapLayer.SNOW_DEPTH -> Spec(listOf("H_SNOW")) { it * 100f }
+        else -> throw IOException("Strato non disponibile con ICON-2I")
     }
 
-    // ------------------------------------------------------------------ GRIB2 (simple packing)
-
-    private fun signed16(b: ByteBuffer, pos: Int): Int {
-        val raw = b.getShort(pos).toInt() and 0xFFFF
-        return if (raw and 0x8000 != 0) -(raw and 0x7FFF) else raw
+    private fun field(url: String, index: Int): Grib.Field {
+        val bytes = hub.messageBytes(url, index) ?: throw IOException("Dato mancante")
+        val values = Grib.decode(Grib.first(bytes)).values
+        if (values.size != NI * NJ) throw IOException("Griglia ICON-2I non riconosciuta")
+        return Grib.Field(NI, NJ, LAT0, LON0, DLAT, DLON, values)
     }
-
-    fun decode(bytes: ByteArray): FloatArray? {
-        val b = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
-        var pos = 16
-        var ref = 0f; var e = 0; var d = 0; var bits = 0; var n = 0
-        var dataPos = -1; var dataLen = 0
-        var template = -1
-        while (pos + 5 <= bytes.size) {
-            if (bytes[pos] == '7'.code.toByte() && bytes.getOrNull(pos + 1) == '7'.code.toByte()) break // "7777"
-            val len = b.getInt(pos)
-            val sec = bytes[pos + 4].toInt()
-            if (len <= 0) break
-            when (sec) {
-                5 -> {
-                    n = b.getInt(pos + 5)
-                    template = b.getShort(pos + 9).toInt() and 0xFFFF
-                    ref = b.getFloat(pos + 11)
-                    e = signed16(b, pos + 15)
-                    d = signed16(b, pos + 17)
-                    bits = bytes[pos + 19].toInt() and 0xFF
-                }
-                7 -> { dataPos = pos + 5; dataLen = len - 5 }
-            }
-            pos += len
-        }
-        if (template != 0 || n <= 0) return null
-        val out = FloatArray(n)
-        val scaleE = 2.0.pow(e)
-        val scaleD = 10.0.pow(-d)
-        if (bits == 0 || dataPos < 0) {
-            java.util.Arrays.fill(out, (ref * scaleD).toFloat())
-            return out
-        }
-        if (bits == 16) {
-            for (i in 0 until n) {
-                val p = dataPos + i * 2
-                if (p + 1 >= dataPos + dataLen) break
-                val x = ((bytes[p].toInt() and 0xFF) shl 8) or (bytes[p + 1].toInt() and 0xFF)
-                out[i] = ((ref + x * scaleE) * scaleD).toFloat()
-            }
-        } else {
-            var bitPos = 0L
-            for (i in 0 until n) {
-                var x = 0L
-                for (k in 0 until bits) {
-                    val byteIdx = dataPos + (bitPos shr 3).toInt()
-                    val bit = 7 - (bitPos and 7).toInt()
-                    x = (x shl 1) or ((bytes[byteIdx].toLong() shr bit) and 1)
-                    bitPos++
-                }
-                out[i] = ((ref + x * scaleE) * scaleD).toFloat()
-            }
-        }
-        return out
-    }
-
-    // ------------------------------------------------------------------ caricamento strati
 
     /**
      * Scarica lo strato per le prossime [hours] ore.
      * Usa l'ultima corsa disponibile; se non è ancora completa passa alla precedente.
      */
-    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): Data = coroutineScope {
-        val vars = when (layer) {
-            MapLayer.RAIN -> listOf("TOT_PREC")
-            MapLayer.TEMP -> listOf("T_2M")
-            MapLayer.WIND -> listOf("U_10M", "V_10M")
-            MapLayer.GUST -> listOf("VMAX_10M")
-            MapLayer.CLOUD -> listOf("CLCT")
-            MapLayer.SNOW -> listOf("SNOW_GSP", "SNOW_CON")
-            MapLayer.LPI -> listOf("LPI")
-            MapLayer.PRESSURE -> listOf("PMSL")
-            MapLayer.CAPE -> listOf("CAPE_ML")
-            MapLayer.T850 -> listOf("T@850")
-            MapLayer.CLOUD_LOW -> listOf("CLCL")
-            MapLayer.CLOUD_MID -> listOf("CLCM")
-            MapLayer.CLOUD_HIGH -> listOf("CLCH")
-            MapLayer.SNOWLINE -> listOf("SNOWLMT")
-            MapLayer.SNOW_DEPTH -> listOf("H_SNOW")
-            else -> throw IOException("Strato non disponibile con ICON-2I")
+    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): GridData {
+        val sp = spec(layer)
+        val now = ZonedDateTime.now(ZoneOffset.UTC)
+        val runs = withContext(Dispatchers.IO) { hub.runs() }.take(3)
+        return firstWorkingRun(runs, "ICON-2I non disponibile") { run ->
+            val urls = withContext(Dispatchers.IO) { hub.fileUrls(run, sp.vars) }
+            val start = Meteohub.runTime(run)
+            val first = hoursSince(start, now)
+            loadGrid(start, hub.steps(run, urls.values, first, hours), first - 1, sp, layer, progress,
+                cleanCache = { hub.cleanCache(urls.values.toSet()) },
+            ) { st, v -> field(urls.getValue(v), st) }
         }
-        val accumulated = layer == MapLayer.RAIN || layer == MapLayer.SNOW
-        val runList = withContext(Dispatchers.IO) { hub.runs() }
-        var lastError: Exception? = null
-        for (run in runList.take(3)) {
-            try {
-                val urls = withContext(Dispatchers.IO) { vars.map { v -> hub.fileUrl(run, v) ?: throw IOException("File $v mancante") } }
-                val counts = withContext(Dispatchers.IO) { urls.map { hub.messages(it).size } }
-                val available = counts.minOrNull() ?: 0
-                val rt = Meteohub.runTime(run)
-                val now = LocalDateTime.now()
-                val first = (java.time.Duration.between(rt, now).toMinutes() / 60.0).let { kotlin.math.floor(it).toInt() }.coerceAtLeast(0)
-                if (available < first + 3) throw IOException("Corsa $run incompleta")
-                val last = (first + hours).coerceAtMost(available - 1)
-                val steps = (first..last).toList()
-                val need = (if (accumulated) listOf((first - 1).coerceAtLeast(0)) + steps else steps).distinct()
-                var done = 0
-                val total = need.size * urls.size
-                // scarica (4 alla volta)
-                val fields = HashMap<String, FloatArray>()
-                val jobs = urls.flatMapIndexed { vi, url -> need.map { s -> Triple(vi, url, s) } }
-                for (chunk in jobs.chunked(4)) {
-                    chunk.map { (vi, url, s) ->
-                        async(Dispatchers.IO) {
-                            val f = message(url, s) ?: throw IOException("Dato mancante")
-                            synchronized(fields) { fields["$vi/$s"] = f; done++ }
-                            progress(done, total)
-                        }
-                    }.awaitAll()
-                }
-                withContext(Dispatchers.IO) { hub.cleanCache(urls.toSet()) }
-                val times = steps.map { rt.plusHours(it.toLong()) }
-                val result = withContext(Dispatchers.Default) {
-                    fun f(vi: Int, s: Int) = fields["$vi/$s"]!!
-                    when (layer) {
-                        MapLayer.RAIN, MapLayer.SNOW -> Data(run, times, steps.map { s ->
-                            val prev = (s - 1).coerceAtLeast(0)
-                            val out = FloatArray(NI * NJ)
-                            for (vi in vars.indices) {
-                                val a = f(vi, s); val p = f(vi, prev)
-                                for (i in out.indices) out[i] += if (s == 0) 0f else (a[i] - p[i]).coerceAtLeast(0f)
-                            }
-                            out
-                        })
-                        MapLayer.TEMP, MapLayer.T850 -> Data(run, times, steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { a[it] - 273.15f } } })
-                        MapLayer.PRESSURE -> Data(run, times, steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { a[it] / 100f } } })
-                        MapLayer.SNOW_DEPTH -> Data(run, times, steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { a[it] * 100f } } })
-                        MapLayer.SNOWLINE -> Data(run, times, steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { if (a[it] < 0) Float.NaN else a[it] } } })
-                        MapLayer.WIND -> {
-                            val us = steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { a[it] * 3.6f } } }
-                            val vs = steps.map { s -> f(1, s).let { a -> FloatArray(a.size) { a[it] * 3.6f } } }
-                            Data(run, times, emptyList(), us, vs)
-                        }
-                        MapLayer.GUST -> Data(run, times, steps.map { s -> f(0, s).let { a -> FloatArray(a.size) { a[it] * 3.6f } } })
-                        else -> Data(run, times, steps.map { s -> f(0, s) })
-                    }
-                }
-                return@coroutineScope result
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        throw lastError ?: IOException("ICON-2I non disponibile")
     }
 
     // ------------------------------------------------------------------ disegno
 
     /** Altezza dell'immagine in Web Mercator (larghezza = NI). */
-    val H: Int by lazy {
+    private val H: Int by lazy {
         val dx = lonToX(LON1) - lonToX(LON0)
         val dy = latToY(LAT0) - latToY(LAT1)
         (NI * dy / dx).roundToInt()
@@ -225,7 +99,7 @@ object Icon2i {
     }
 
     /** Immagine dell'ora [k]; per il vento la velocità si calcola da u e v. */
-    fun renderStep(d: Data, k: Int, layer: MapLayer): ImageBitmap? {
+    fun renderStep(d: GridData, k: Int, layer: MapLayer): ImageBitmap? {
         if (layer == MapLayer.WIND) {
             val u = d.u?.getOrNull(k) ?: return null
             val v = d.v?.getOrNull(k) ?: return null
@@ -234,18 +108,19 @@ object Icon2i {
         return render(d.values.getOrNull(k) ?: return null, layer)
     }
 
-    fun render(values: FloatArray, layer: MapLayer): ImageBitmap {
+    private fun render(values: FloatArray, layer: MapLayer): ImageBitmap {
         val rows = rowMap
         val out = FloatArray(NI * H)
         for (j in 0 until H) System.arraycopy(values, rows[j] * NI, out, j * NI, NI)
         return Paint.bitmap(out, NI, H, layer)
     }
 
-    /** Valore nel punto (lat, lon), interpolato. */
-    fun sample(values: FloatArray, lat: Double, lon: Double): Float =
-        bilinear(values, NI, NJ, (lon - LON0) / DLON, (lat - LAT0) / DLAT)
+    fun toHiRes(d: GridData, layer: MapLayer) = HiRes(d.run, d.times,
+        LAT1 + DLAT / 2, LAT0 - DLAT / 2, LON0 - DLON / 2, LON1 + DLON / 2,
+        render = { k, l -> renderStep(d, k, l) }, wind = d.windFn(layer))
 }
 
+/** Colore del valore [v] in una scala di (valore, colore), sfumato tra una tacca e l'altra. */
 fun colorAt(v: Double, stops: List<Pair<Double, Color>>): Color {
     if (v <= stops.first().first) return stops.first().second
     for (i in 1 until stops.size) {

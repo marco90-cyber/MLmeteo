@@ -13,14 +13,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -28,7 +29,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.sp
+import java.time.Duration
+import java.time.LocalDateTime
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
@@ -152,8 +156,8 @@ fun beakerMax(mm: Double): Double = listOf(2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 20
 @Composable
 fun RainBeaker(modifier: Modifier, mm: Double, raining: Boolean) {
     val c = LocalAppColors.current
-    val max = beakerMax(if (mm.ok()) mm else 0.0)
-    val f = rememberGrow(((if (mm.ok()) mm else 0.0) / max).toFloat().coerceIn(0f, 1f))
+    val max = beakerMax(mm.orZero())
+    val f = rememberGrow((mm.orZero() / max).toFloat().coerceIn(0f, 1f))
     val t = gaugeClock()
     val tm = rememberTextMeasurer()
     Canvas(modifier) {
@@ -216,7 +220,7 @@ fun RainBeaker(modifier: Modifier, mm: Double, raining: Boolean) {
 @Composable
 fun AqiBar(modifier: Modifier, aqi: Double) {
     val c = LocalAppColors.current
-    val f = rememberGrow(((if (aqi.ok()) aqi else 0.0) / 120.0).toFloat().coerceIn(0f, 1f))
+    val f = rememberGrow((aqi.orZero() / 120.0).toFloat().coerceIn(0f, 1f))
     Canvas(modifier) {
         val h = size.height
         val bh = h * 0.45f
@@ -228,4 +232,52 @@ fun AqiBar(modifier: Modifier, aqi: Double) {
         drawCircle(c.card, h / 2, Offset(x, h / 2))
         drawCircle(c.ink, h / 2, Offset(x, h / 2), style = Stroke(2f * density))
     }
+}
+
+/** Freccia del vento: punta verso dove soffia e ondeggia un poco ([t] = secondi dell'animazione). */
+@Composable
+fun WindArrow(modifier: Modifier, dirDeg: Double, t: Float) {
+    Canvas(modifier.rotate((dirDeg + 180).toFloat() + sin(t * 2) * 3f)) {
+        val p = Path().apply {
+            moveTo(size.width / 2, 0f); lineTo(size.width * 0.9f, size.height); lineTo(size.width / 2, size.height * 0.72f)
+            lineTo(size.width * 0.1f, size.height); close()
+        }
+        drawPath(p, Color(0xFFEF9F27))
+    }
+}
+
+/** La luna con la parte illuminata della fase. */
+@Composable
+fun MoonDrawing(m: MoonInfo, modifier: Modifier) {
+    val c = LocalAppColors.current
+    Canvas(modifier) {
+        val r = size.minDimension / 2
+        drawCircle(c.outline, r)
+        // parte illuminata: semicerchio + ellisse che cresce o cala
+        val waxing = m.fraction < 0.5
+        val k = cos(2 * PI * m.fraction).toFloat() // 1 = nuova, -1 = piena
+        val path = Path().apply {
+            moveTo(center.x, center.y - r)
+            // semicerchio esterno sul lato illuminato
+            arcTo(Rect(center, r), -90f, if (waxing) 180f else -180f, false)
+            // terminatore: ellisse di larghezza r*|k|
+            val w = r * abs(k)
+            arcTo(Rect(center.x - w, center.y - r, center.x + w, center.y + r), 90f, if (waxing == (k > 0)) -180f else 180f, false)
+            close()
+        }
+        drawPath(path, Color(0xFFE9E3C8))
+    }
+}
+
+/** Dove si trova il sole tra alba e tramonto (o la luna tra tramonto e alba): [progress] da 0 a 1. */
+class SunPosition(val night: Boolean, val progress: Float)
+
+fun sunPosition(rise: LocalDateTime?, set: LocalDateTime?, now: LocalDateTime): SunPosition {
+    if (rise == null || set == null) return SunPosition(false, 0f)
+    fun seconds(a: LocalDateTime, b: LocalDateTime) = Duration.between(a, b).seconds.toFloat()
+    val day = seconds(rise, set)
+    if (!now.isBefore(rise) && !now.isAfter(set)) return SunPosition(false, (seconds(rise, now) / day).coerceIn(0f, 1f))
+    val night = (24 * 3600f - day).coerceAtLeast(1f)
+    val since = if (now.isAfter(set)) seconds(set, now) else night - seconds(now, rise)
+    return SunPosition(true, (since / night).coerceIn(0f, 1f))
 }

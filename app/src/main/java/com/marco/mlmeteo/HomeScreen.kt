@@ -1,40 +1,18 @@
 package com.marco.mlmeteo
 
-import androidx.compose.foundation.Canvas
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Air
-import androidx.compose.material.icons.filled.Thunderstorm
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Remove
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.zIndex
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,21 +31,26 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Air
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Thunderstorm
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -75,12 +58,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -88,17 +76,22 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.Duration
+import androidx.compose.ui.zIndex
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -409,7 +402,7 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
             val ago = when {
                 minutes < 1 -> "aggiornato ora"
                 minutes < 60 -> "aggiornato $minutes min fa"
-                else -> "aggiornato alle " + fmt.time(java.time.Instant.ofEpochMilli(f.fetchedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+                else -> "aggiornato alle " + fmt.time(localDateTime(f.fetchedAt))
             }
             Text("percepita ${fmt.temp(cur.feels)} · $ago" + if (err != null) " · offline" else "", color = c.inkDim, fontSize = 14.sp, style = textShadow)
             val extra = buildList {
@@ -460,9 +453,8 @@ private fun MainCardContent(place: Place, f: Forecast, fmt: Fmt, err: String?, s
 @Composable
 private fun SourceLine(f: Forecast) {
     val c = LocalAppColors.current
-    val radar = RadarSource.byId(AppState.settings.radarId)
     Text(
-        "Dati meteo: ${f.sourceName} (via Open-Meteo / api.met.no) · Radar: ${radar.title.substringBefore(" (")} · Aria: Copernicus CAMS",
+        "Dati meteo: ${f.sourceName} (via Open-Meteo / api.met.no) · Radar: $RADAR_NAME · Aria: Copernicus CAMS",
         color = c.inkDim, fontSize = 12.sp, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().uiCard().clickable { Nav.go(Screen.SOURCES) }.padding(horizontal = 16.dp, vertical = 12.dp),
     )
@@ -503,7 +495,7 @@ private fun TempPill(label: String, h: Hour, temp: Double, feels: Double, first:
 private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
     HourPill(
         label, if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—",
-        fmt.rain(if (h.precip.ok()) h.precip else 0.0), " ", first,
+        fmt.rain(h.precip.orZero()), " ", first,
         code = h.code, isDay = h.isDay,
     ) { HourIcon(h, t) }
 }
@@ -550,7 +542,7 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
         // riepilogo che cambia con la scheda (la riga c'è sempre, così il pannello non cambia altezza)
         val head = when (tab) {
             "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" }
-            "rain" -> "Totale ${fmt.rain(hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 })}"
+            "rain" -> "Totale ${fmt.rain(hrs.totalRain())}"
             else -> hrs.map { it.temp }.filter { it.ok() }.takeIf { it.isNotEmpty() }?.let { "Min ${fmt.temp(it.min())} · Max ${fmt.temp(it.max())}" }
         } ?: " "
         Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
@@ -587,13 +579,7 @@ private fun WindPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt)
         if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", first,
         code = h.code, isDay = h.isDay,
     ) {
-        if (h.windDir.ok()) Canvas(Modifier.size(22.dp).rotate((h.windDir + 180).toFloat() + kotlin.math.sin(t * 2) * 3f)) {
-            val p = Path().apply {
-                moveTo(size.width / 2, 0f); lineTo(size.width * 0.9f, size.height); lineTo(size.width / 2, size.height * 0.72f)
-                lineTo(size.width * 0.1f, size.height); close()
-            }
-            drawPath(p, Color(0xFFEF9F27))
-        }
+        if (h.windDir.ok()) WindArrow(Modifier.size(22.dp), h.windDir, t)
     }
 }
 
@@ -742,16 +728,6 @@ private fun Big(text: String, unit: String = "") {
 private fun Sub(text: String) = Text(text, color = LocalAppColors.current.inkDim, fontSize = 13.sp, maxLines = 2)
 
 @Composable
-private fun Segments(fraction: Float, color: Color) {
-    val c = LocalAppColors.current
-    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-        repeat(5) { i ->
-            Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(if (fraction * 5 > i) color else c.outline))
-        }
-    }
-}
-
-@Composable
 private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
     val c = LocalAppColors.current
     val cur = f.current
@@ -760,10 +736,10 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Big(if (cur.humidity.ok()) "${cur.humidity.roundToInt()}%" else "—")
-                    Sub(when { !cur.humidity.ok() -> ""; cur.humidity < 30 -> "Secca"; cur.humidity < 60 -> "Normale"; cur.humidity < 85 -> "Umida"; else -> "Molto umida" })
+                    Sub(humidityText(cur.humidity))
                     Sub("Rugiada ${fmt.temp(cur.dewPoint)}")
                 }
-                HumidityGauge(Modifier.width(18.dp).height(84.dp), ((if (cur.humidity.ok()) cur.humidity else 0.0) / 100.0).toFloat())
+                HumidityGauge(Modifier.width(18.dp).height(84.dp), (cur.humidity.orZero() / 100.0).toFloat())
             }
         }
         HomeItem.WIND -> Small("Vento") {
@@ -778,8 +754,8 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
             }
         }
         HomeItem.RAIN -> Small("Pioggia") {
-            val next24 = f.hours.take(24).map { it.precip }.filter { it.ok() }.sum()
-            val prob = f.hours.take(24).mapNotNull { h -> h.precipProb.takeIf { it.ok() } }.maxOrNull() ?: Double.NaN
+            val next24 = f.hours.take(24).totalRain()
+            val prob = f.hours.take(24).maxRainProb() ?: Double.NaN
             val now = f.hours.firstOrNull()
             val raining = (cur.precip.ok() && cur.precip > 0.05) || (now != null && now.precip.ok() && now.precip > 0.05)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -800,7 +776,7 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
                     Sub(uvText(uv))
                     f.days.firstOrNull()?.uvMax?.takeIf { it.ok() }?.let { Sub("Max oggi ${it.roundToInt()}") }
                 }
-                VerticalScale(Modifier.width(26.dp).height(84.dp), ((if (uv.ok()) uv else 0.0) / 11.0).toFloat(),
+                VerticalScale(Modifier.width(26.dp).height(84.dp), (uv.orZero() / 11.0).toFloat(),
                     listOf(Color(0xFF4CAF50), Color(0xFFFFEB3B), Color(0xFFFF9800), Color(0xFFE53935), Color(0xFF8E24AA)))
             }
         }
@@ -809,7 +785,7 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Big(v, u)
-                    Sub(when { !cur.pressure.ok() -> ""; cur.pressure < 1000 -> "Bassa"; cur.pressure > 1025 -> "Alta"; else -> "Normale" })
+                    Sub(pressureText(cur.pressure))
                     Sub("al livello del mare")
                 }
                 VerticalScale(Modifier.width(26.dp).height(84.dp), (((if (cur.pressure.ok()) cur.pressure else 1013.0) - 970.0) / 70.0).toFloat(),
@@ -818,15 +794,7 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
         }
         HomeItem.VISIBILITY -> Small("Visibilità") {
             Big(fmt.visibility(cur.visibility))
-            Sub(
-                when {
-                    !cur.visibility.ok() -> ""
-                    cur.visibility < 1000 -> "Nebbia fitta"
-                    cur.visibility < 5000 -> "Foschia"
-                    cur.visibility < 20000 -> "Buona"
-                    else -> "Ottima"
-                }
-            )
+            Sub(visibilityText(cur.visibility))
         }
         HomeItem.AIR -> Small("Qualità dell'aria") {
             val a = AppState.air[place.id]
@@ -859,7 +827,7 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
         HomeItem.MOON -> Small("Luna") {
             val m = moonInfo(f.localNow.toLocalDate())
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MoonDrawing(m, 40)
+                MoonDrawing(m, Modifier.size(40.dp))
                 Gap(10)
                 Text(m.name, color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
@@ -870,52 +838,16 @@ private fun SmallCard(item: HomeItem, place: Place, f: Forecast, fmt: Fmt) {
 }
 
 @Composable
-fun MoonDrawing(m: MoonInfo, sizeDp: Int) {
-    val c = LocalAppColors.current
-    Canvas(Modifier.size(sizeDp.dp)) {
-        val r = size.minDimension / 2
-        drawCircle(c.outline, r)
-        // parte illuminata: semicerchio + ellisse che cresce o cala
-        val lit = Color(0xFFE9E3C8)
-        val waxing = m.fraction < 0.5
-        val k = cos(2 * PI * m.fraction).toFloat() // 1 = nuova, -1 = piena
-        val path = Path().apply {
-            val top = Offset(center.x, center.y - r)
-            moveTo(top.x, top.y)
-            // semicerchio esterno sul lato illuminato
-            arcTo(androidx.compose.ui.geometry.Rect(center, r), -90f, if (waxing) 180f else -180f, false)
-            // terminatore: ellisse di larghezza r*|k|
-            val w = r * k
-            val rect = androidx.compose.ui.geometry.Rect(center.x - kotlin.math.abs(w), center.y - r, center.x + kotlin.math.abs(w), center.y + r)
-            val sweep = if (waxing) (if (k > 0) -180f else 180f) else (if (k > 0) 180f else -180f)
-            arcTo(rect, 90f, sweep, false)
-            close()
-        }
-        drawPath(path, lit)
-    }
-}
-
-@Composable
 private fun SunCard(f: Forecast, fmt: Fmt) {
     val c = LocalAppColors.current
     val today = f.days.firstOrNull() ?: return
     val sr = today.sunrise
     val ss = today.sunset
-    val now = f.localNow.plusSeconds((System.currentTimeMillis() - f.fetchedAt) / 1000)
-    val progress = if (sr != null && ss != null) {
-        (Duration.between(sr, now).seconds.toFloat() / Duration.between(sr, ss).seconds.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    val night = sr != null && ss != null && (now.isAfter(ss) || now.isBefore(sr))
+    val sun = sunPosition(sr, ss, f.nowThere())
+    val night = sun.night
     Column(Modifier.fillMaxWidth().uiCard().background(tintBrush(if (night) Color(0xFF5562C4) else Color(0xFFFFA62E), c.dark)).padding(16.dp)) {
         CardTitle("Sole")
-        val nightProgress = if (night && sr != null && ss != null) {
-            // dal tramonto all'alba (circa 24 ore - durata del giorno)
-            val dayLen = Duration.between(sr, ss).seconds.toFloat()
-            val nightLen = (24 * 3600f - dayLen).coerceAtLeast(1f)
-            val since = if (now.isAfter(ss)) Duration.between(ss, now).seconds.toFloat() else (nightLen - Duration.between(now, sr).seconds.toFloat())
-            (since / nightLen).coerceIn(0f, 1f)
-        } else 0f
-        val grow = rememberGrow(if (night) nightProgress else progress)
+        val grow = rememberGrow(sun.progress)
         val t = gaugeClock()
         Canvas(Modifier.fillMaxWidth().height(110.dp).padding(top = 6.dp)) {
             val w = size.width
@@ -955,7 +887,6 @@ private fun SunCard(f: Forecast, fmt: Fmt) {
         }
     }
 }
-
 
 // ------------------------------------------------------------------ modifica della Home (come i widget del launcher)
 
@@ -1120,12 +1051,11 @@ private fun AlertsBanner(place: Place) {
     val c = LocalAppColors.current
     val list = AppState.alerts[place.id].orEmpty()
     var open by remember { mutableStateOf(false) }
-    val st = AlertsRepo.status[place.id]
-    val failed = st?.failed.orEmpty()
+    val failed = AlertsRepo.status[place.id]?.takeIf { it.failed.isNotEmpty() }
     if (list.isEmpty()) {
-        if (failed.isNotEmpty()) {
+        if (failed != null) {
             // nessuna allerta mostrata, ma il controllo non è riuscito: non deve sembrare "tutto tranquillo"
-            AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = true, errors = st?.errors.orEmpty())
+            AlertsWarning(failed, empty = true)
         } else {
             // visibile solo in modifica, per poterlo spostare
             CardBox { Text("Allerte meteo (compare solo quando ce ne sono)", color = c.inkDim, fontSize = 14.sp) }
@@ -1147,9 +1077,7 @@ private fun AlertsBanner(place: Place) {
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = fg)
     }
-    if (failed.isNotEmpty()) {
-        AlertsWarning(failed, st?.lastOkAt ?: 0L, empty = false, errors = st?.errors.orEmpty())
-    }
+    if (failed != null) AlertsWarning(failed, empty = false)
     if (open) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { open = false },
@@ -1177,20 +1105,14 @@ private fun AlertsBanner(place: Place) {
 
 /** Avviso: una o più fonti di allerta non hanno risposto, quindi le allerte potrebbero non essere aggiornate. */
 @Composable
-private fun AlertsWarning(failed: List<String>, lastOkAt: Long, empty: Boolean, errors: Map<String, String> = emptyMap()) {
+private fun AlertsWarning(st: AlertsRepo.Status, empty: Boolean) {
     val c = LocalAppColors.current
-    val last = if (lastOkAt > 0) {
-        val t = java.time.Instant.ofEpochMilli(lastOkAt).atZone(java.time.ZoneId.systemDefault())
-        " Ultimo controllo riuscito alle " + t.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) + "."
-    } else " Nessun controllo riuscito finora."
-    val who = failed.joinToString(" e ")
-    val why = failed.mapNotNull { n -> errors[n]?.let { "$n: $it" } }.joinToString("; ").let { if (it.isBlank()) "" else " ($it)" }
-    val msg = (if (empty) "Allerte non verificate: $who non risponde$why." else "Allerte forse non aggiornate: $who non risponde$why.") + last
+    val last = st.lastOkTime()?.let { "Ultimo controllo riuscito alle $it." } ?: "Nessun controllo riuscito finora."
     CardBox {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Warning, contentDescription = "Attenzione", tint = c.inkDim, modifier = Modifier.size(20.dp))
             Gap(10)
-            Text(msg, color = c.inkDim, fontSize = 13.sp)
+            Text((if (empty) "Allerte non verificate: " else "Allerte forse non aggiornate: ") + st.failedText() + " " + last, color = c.inkDim, fontSize = 13.sp)
         }
     }
 }
@@ -1223,10 +1145,10 @@ private fun RainChartCard(f: Forecast, fmt: Fmt) {
     val c = LocalAppColors.current
     val hours = f.hours.take(24)
     if (hours.size < 2) return
-    val maxMm = (hours.maxOf { if (it.precip.ok()) it.precip else 0.0 }).coerceAtLeast(2.0)
-    val total = hours.sumOf { if (it.precip.ok()) it.precip else 0.0 }
+    val maxMm = hours.rainScale()
+    val total = hours.totalRain()
     val hasProb = hours.any { it.precipProb.ok() }
-    val maxProb = hours.mapNotNull { h -> h.precipProb.takeIf { it.ok() } }.maxOrNull()
+    val maxProb = hours.maxRainProb()
     val probCol = Color(0xFF64B5F6)
     val mmCol = Color(0xFF1E88E5)
     var sel by remember(f.fetchedAt) { mutableStateOf<Int?>(null) }
@@ -1242,7 +1164,7 @@ private fun RainChartCard(f: Forecast, fmt: Fmt) {
             val i = sel
             if (i != null) {
                 val h = hours[i]
-                Text("${if (i == 0) "Ora" else fmt.hourLabel(h.time)} · ${fmt.rain(if (h.precip.ok()) h.precip else 0.0)}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("${if (i == 0) "Ora" else fmt.hourLabel(h.time)} · ${fmt.rain(h.precip.orZero())}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 if (h.precipProb.ok()) {
                     Text(" · ", color = c.inkDim, fontSize = 14.sp)
                     Text("${h.precipProb.roundToInt()}%", color = probCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
@@ -1277,7 +1199,7 @@ private fun RainChartCard(f: Forecast, fmt: Fmt) {
                 if (hasProb) {
                     val line = Path(); val area = Path()
                     hours.forEachIndexed { i, h ->
-                        val pr = if (h.precipProb.ok()) h.precipProb else 0.0
+                        val pr = h.precipProb.orZero()
                         val x = i * slot + slot / 2
                         val y = (size.height * (1 - pr / 100.0)).toFloat()
                         if (i == 0) { line.moveTo(x, y); area.moveTo(x, size.height); area.lineTo(x, y) } else { line.lineTo(x, y); area.lineTo(x, y) }
@@ -1288,7 +1210,7 @@ private fun RainChartCard(f: Forecast, fmt: Fmt) {
                 }
                 // millimetri: barre
                 hours.forEachIndexed { i, h ->
-                    val v = if (h.precip.ok()) h.precip else 0.0
+                    val v = h.precip.orZero()
                     if (v > 0.0) {
                         val bh = (v / maxMm * size.height).toFloat().coerceAtLeast(2.dp.toPx())
                         drawRoundRect(

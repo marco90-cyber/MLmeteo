@@ -41,10 +41,6 @@ import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.TextStyle
-import java.util.Locale
 import kotlin.math.roundToInt
 
 open class BaseWidget(private val kind: WidgetKind) : AppWidgetProvider() {
@@ -107,9 +103,8 @@ object Widgets {
 
     fun placeFor(ctx: Context, widgetId: Int, cfg: WidgetCfg = WidgetStore.cfg(ctx, widgetId)): Place? {
         val s = Prefs.loadSettings(ctx, withKeys = false)
-        val places = listOfNotNull(Prefs.loadGps(ctx).takeIf { s.useGps }) + Prefs.loadPlaces(ctx)
-        return places.firstOrNull { it.id == cfg.place }
-            ?: places.firstOrNull { it.id == s.mainPlaceId } ?: places.firstOrNull()
+        val places = Prefs.loadAllPlaces(ctx, s)
+        return places.firstOrNull { it.id == cfg.place } ?: places.pickMain(s)
     }
 
     /** Località usate dai widget (per aggiornarle in background). */
@@ -277,9 +272,8 @@ object Widgets {
     fun alertDot(level: Int, px: Int): Bitmap {
         val b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(b)
-        val fill = when (level) { 3 -> 0xFFE53935.toInt(); 2 -> 0xFFFB8C00.toInt(); else -> 0xFFFDD835.toInt() }
         cv.drawCircle(px / 2f, px / 2f, px / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
-        cv.drawCircle(px / 2f, px / 2f, px / 2f - px * 0.08f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill })
+        cv.drawCircle(px / 2f, px / 2f, px / 2f - px * 0.08f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = alertColor(level).toArgb() })
         val t = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = if (level == 1) 0xFF3E2723.toInt() else 0xFFFFFFFF.toInt()
             textSize = px * 0.7f; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
@@ -481,7 +475,7 @@ object Widgets {
             return Rendered(p.bmp, listOf("main" to hDp.toFloat()))
         }
         val cur = f.current
-        val upd = Instant.ofEpochMilli(f.fetchedAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        val upd = localDateTime(f.fetchedAt)
         val updTxt = if (busy) "Aggiornamento…" else "Agg. ${fmt.time(upd)}"
         val zones = ArrayList<Pair<String, Float>>()
         var zoneStart = 0f
@@ -580,13 +574,12 @@ object Widgets {
         val updShort = if (busy) "…" else fmt.time(upd)
         // l'orario di aggiornamento sta in una riga sua, sopra il nome: non toglie più larghezza al nome
         val updLineDp = if (cfg.showUpdated) 14f else 0f
-        val updW = 0f
         val nameMax = if (gr != null) {
             val firstRow = gr.caps.indexOfFirst { it > 0 }
             (if (firstRow == 0) gr.left + gr.offs[0] - dp(10f) else gr.left - dp(12f)) - pad
         } else w - pad * 2 - refreshSpace - (if (alertOn) dp(34f) else 0f)
         val name16 = p.heavy(16f, c.ink).measureText(place.name).coerceAtLeast(1f)
-        val autoName = (16f * (nameMax - updW) / name16).coerceIn(16f, 16f * 1.4f)
+        val autoName = (16f * nameMax / name16).coerceIn(16f, 16f * 1.4f)
         val nameSp = autoName * sName; val nameSpP = autoName * sNameP
         val grow = nameSpP / 16f
         val subSp = 12f * (1f + (nameSp / 16f - 1f) * 0.5f) * sCond; val subSpP = 12f * (1f + (grow - 1f) * 0.5f) * sCondP
@@ -638,17 +631,16 @@ object Widgets {
         val gap = dp((free / (parts + 1)).coerceIn(0f, 16f))
 
         // --- intestazione: piccola icona dell'ultimo aggiornamento, sopra il nome, e (se c'è posto) condizione
-        val updTop = pad + gap / 2
-        var y = updTop + dp(updLineDp) + dp(nameSpP)
-        val headerTop = updTop
+        val headerTop = pad + gap / 2
+        var y = headerTop + dp(updLineDp) + dp(nameSpP)
         val nameP = p.heavy(nameSp, c.ink)
         // con la sovrapposizione il nome non viene tagliato
-        val nameTxt = if (ov) place.name else p.fit(nameP, place.name, (nameMax - updW).coerceAtLeast(dp(40f)))
+        val nameTxt = if (ov) place.name else p.fit(nameP, place.name, nameMax.coerceAtLeast(dp(40f)))
         cv.drawText(nameTxt, pad, y, nameP)
         if (cfg.showUpdated) {
             // piccola icona + orario sopra la località
-            drawVector(cv, if (busy) Icons.Filled.Sync else Icons.Filled.Update, pad, updTop, dp(12f), (if (busy) c.accent else c.inkDim).toArgb())
-            cv.drawText(updShort, pad + dp(15f), updTop + dp(10f), updP)
+            drawVector(cv, if (busy) Icons.Filled.Sync else Icons.Filled.Update, pad, headerTop, dp(12f), (if (busy) c.accent else c.inkDim).toArgb())
+            cv.drawText(updShort, pad + dp(15f), headerTop + dp(10f), updP)
         }
         if (sideExtras) {
             y += dp(subSpP + 4f)
@@ -682,7 +674,7 @@ object Widgets {
                     for (j in 0 until cap) {
                         val (iv, v) = ex[i++]
                         val x = gr.left + gr.offs[row] + j * (gr.colW + chGapH)
-                        p.pill(x, top, x + gr.colW, top + chH, c.card2.copy(alpha = c.card2.alpha * maxOf(cfg.opacity, 40) / 100f))
+                        p.pill(x, top, x + gr.colW, top + chH, p.faded(c.card2))
                         drawVector(cv, iv, x + dp(8f), top + (chH - chIc) / 2, chIc, c.accent.toArgb())
                         cv.drawText(p.fit(chPaint, v, gr.colW - chIc - dp(21f)), x + dp(13f) + chIc, top + chH / 2 + chPaint.textSize * 0.35f, chPaint)
                     }
@@ -717,7 +709,7 @@ object Widgets {
                 val isz = dp(15f * sEx)
                 val cw = dp(9f) + isz + dp(5f) + tpe.measureText(v) + dp(11f)
                 if (x + cw > w - pad) break
-                p.pill(x, y, x + cw, y + chH, c.card2.copy(alpha = c.card2.alpha * maxOf(cfg.opacity, 40) / 100f))
+                p.pill(x, y, x + cw, y + chH, p.faded(c.card2))
                 drawVector(cv, iv, x + dp(9f), y + (chH - isz) / 2, isz, c.accent.toArgb())
                 cv.drawText(v, x + dp(14f) + isz, y + chH / 2 + tpe.textSize * 0.35f, tpe)
                 x += cw + dp(6f)
@@ -759,7 +751,7 @@ object Widgets {
                     yy += dp(14f * ts)
                     if (item.prob.ok() && item.prob >= 1) cv.drawText("${item.prob.roundToInt()}%", cx, yy, p.text(10f * ts, if (strong) ink else c.accent, true, Paint.Align.CENTER))
                     yy += dp(12f * ts)
-                    if ((item.mm.ok() && item.mm >= 0.05) || (item.prob.ok() && item.prob >= 1)) cv.drawText(p.fit(p.text(10f * ts, rainBlue, true), fmt.rain(if (item.mm.ok()) item.mm else 0.0), colW - dp(4f)), cx, yy, p.text(10f * ts, if (day != null) ink else rainBlue, true, Paint.Align.CENTER))
+                    if ((item.mm.ok() && item.mm >= 0.05) || (item.prob.ok() && item.prob >= 1)) cv.drawText(p.fit(p.text(10f * ts, rainBlue, true), fmt.rain(item.mm.orZero()), colW - dp(4f)), cx, yy, p.text(10f * ts, if (day != null) ink else rainBlue, true, Paint.Align.CENTER))
                 }
             }
         }
@@ -780,11 +772,11 @@ object Widgets {
                 drawVector(cv, Icons.Filled.WaterDrop, pad, y + dp(4f), dp(16f), c.accent.toArgb())
                 cv.drawText("Niente pioggia nelle prossime 24 ore", pad + dp(22f), y + dp(17f), p.text(12f, c.inkDim))
             } else {
-                val total = hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 }
+                val total = hrs.totalRain()
                 cv.drawText("Pioggia prossime ${hrs.size} ore", pad, y + dp(13f), p.text(12f, c.ink, true))
                 cv.drawText(fmt.rain(total), w - pad, y + dp(13f), p.text(12f, c.accent, true, Paint.Align.RIGHT))
                 val top = y + dp(20f); val bottom = y + dp(20f + 40f * sRain)
-                val maxMm = hrs.maxOf { if (it.precip.ok()) it.precip else 0.0 }.coerceAtLeast(2.0)
+                val maxMm = hrs.rainScale()
                 val hasProb = hrs.any { it.precipProb.ok() }
                 val bw = (w - pad * 2) / hrs.size
                 val probP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.accent.copy(alpha = 0.18f).toArgb() }
@@ -795,7 +787,7 @@ object Widgets {
                         val ph = ((hr.precipProb / 100.0) * (bottom - top)).toFloat()
                         cv.drawRoundRect(RectF(x0, bottom - ph, x1, bottom), dp(2f), dp(2f), probP)
                     }
-                    val v = if (hr.precip.ok()) hr.precip else 0.0
+                    val v = hr.precip.orZero()
                     if (v > 0) {
                         val bh = (v / maxMm * (bottom - top)).toFloat().coerceAtLeast(dp(2f))
                         cv.drawRoundRect(RectF(x0, bottom - bh, x1, bottom), dp(2f), dp(2f), mmP)
@@ -816,7 +808,7 @@ object Widgets {
             val todayDate = f.localNow.toLocalDate()
             pills(f.days.take(12).map { d ->
                 val name = if (d.date == todayDate) "Oggi"
-                    else d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() }.trimEnd('.')
+                    else shortDay(d.date)
                 PillItem(name, d.code, true, fmt.temp(d.tMax), d.precipProb, d.precipSum, daily = true)
             }, daysDp < fullDp(dIsP, dTsP) - 0.5f, f.days.firstOrNull()?.date == todayDate, dIs, dTs)
             y += dp(daysDp) + dp(10f)
@@ -877,8 +869,8 @@ object Widgets {
         }
         val n = ((wDp - 60) / 13).coerceIn(6, 24)
         val hrs = f.hours.take(n)
-        val total = hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 }
-        val maxProb = hrs.mapNotNull { x -> x.precipProb.takeIf { it.ok() } }.maxOrNull()
+        val total = hrs.totalRain()
+        val maxProb = hrs.maxRainProb()
         val rightSpace = if (wDp >= 140) dp(72f) else 0f
         val title = if (wDp >= 260) "Pioggia · ${place.name}" else "Pioggia"
         cv.drawText(p.fit(p.heavy(15f, c.ink), title, w - pad * 2 - rightSpace), pad, pad + dp(14f), p.heavy(15f, c.ink))
@@ -899,7 +891,7 @@ object Widgets {
         // area della probabilità
         val path = Path(); val line = Path()
         hrs.forEachIndexed { i, x ->
-            val pr = if (x.precipProb.ok()) x.precipProb else 0.0
+            val pr = x.precipProb.orZero()
             val px = left + slot * i + slot / 2
             val py = (bottom - (bottom - top) * pr / 100.0).toFloat()
             if (i == 0) { path.moveTo(px, bottom); path.lineTo(px, py); line.moveTo(px, py) } else { path.lineTo(px, py); line.lineTo(px, py) }
@@ -908,10 +900,10 @@ object Widgets {
         cv.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = probCol.copy(alpha = 0.4f).toArgb() })
         cv.drawPath(line, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = probCol.toArgb(); style = Paint.Style.STROKE; strokeWidth = dp(2f); strokeJoin = Paint.Join.ROUND })
         // barre dei millimetri
-        val maxMm = hrs.maxOf { if (it.precip.ok()) it.precip else 0.0 }.coerceAtLeast(2.0)
+        val maxMm = hrs.rainScale()
         val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mmCol.toArgb() }
         hrs.forEachIndexed { i, x ->
-            val v = if (x.precip.ok()) x.precip else 0.0
+            val v = x.precip.orZero()
             if (v > 0) {
                 val bh = ((v / maxMm) * (bottom - top)).toFloat().coerceAtLeast(dp(2f))
                 val x0 = left + slot * i + slot * 0.22f
@@ -953,12 +945,7 @@ object Widgets {
 
     // ------------------------------------------------------------------ radar
 
-    private val darkMap = ColorMatrixColorFilter(floatArrayOf(
-        -0.22f, -0.43f, -0.085f, 0f, 205f,
-        -0.22f, -0.43f, -0.085f, 0f, 207f,
-        -0.22f, -0.43f, -0.085f, 0f, 218f,
-        0f, 0f, 0f, 1f, 0f,
-    ))
+    private val darkMap = ColorMatrixColorFilter(DarkMapMatrix)
 
     /** Mappa centrata sulla località con l'ultima immagine del radar. Più è grande, più zona mostra. */
     private fun drawRadar(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, busy: Boolean): Bitmap {
@@ -1031,8 +1018,7 @@ object Widgets {
         val label = when {
             !inside -> "Radar disponibile solo in Italia"
             fr == null || missing > 0 && busy -> if (busy) "Aggiornamento…" else "Tocca ⟳ per scaricare"
-            else -> (if (FakeWeather.isFake(place)) "PROVA · " else "") + "Radar " + p.fmt.time(Instant.ofEpochMilli(fr.time).atZone(ZoneId.systemDefault()).toLocalDateTime()) +
-                (if (cfg.showUpdated) "" else "")
+            else -> (if (FakeWeather.isFake(place)) "PROVA · " else "") + "Radar " + p.fmt.time(localDateTime(fr.time))
         }
         val tp = p.text(12f, c.ink, true)
         val lw = tp.measureText(label) + p.dp(20f)

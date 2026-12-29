@@ -3,8 +3,13 @@ package com.marco.mlmeteo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 /**
@@ -14,7 +19,6 @@ import java.time.temporal.ChronoUnit
 object MultiMap {
     const val HOURS = 6
     val members = listOf("icon2i" to 3.0, "wrf" to 2.5, "ecmwf" to 2.0, "iconeu" to 1.5)
-    const val LABEL = "Multimodello"
 
     /** Griglia comune sull'Italia (circa 2 km). */
     val grid = RegGrid(561, 616, 35.5, 5.5, 0.02, 0.025)
@@ -24,13 +28,16 @@ object MultiMap {
     /** [stepH] = ore tra un passo e l'altro (ECMWF ogni 3 ore: il valore vale per le ore prima del passo). */
     private class Member(val weight: Double, val times: List<LocalDateTime>, val stepH: Long = 1, val sample: (Int, Double, Double) -> Float)
 
+    private fun gridMember(weight: Double, d: GridData, stepH: Long = 1) =
+        Member(weight, d.times, stepH) { k, lat, lon -> d.values.getOrNull(k)?.let { d.grid.sample(it, lat, lon) } ?: Float.NaN }
+
     /** Modelli usati davvero nell'ultima media (quelli che hanno risposto). */
     @Volatile var lastUsed: List<String> = emptyList()
     @Volatile var lastMissing: List<String> = emptyList()
 
     private fun nameOf(id: String) = when (id) { "icon2i" -> "ICON-2I"; "wrf" -> "WRF"; "ecmwf" -> "ECMWF"; else -> "ICON-EU" }
 
-    suspend fun load(progress: (Int, Int) -> Unit): GridData = kotlinx.coroutines.coroutineScope {
+    suspend fun load(progress: (Int, Int) -> Unit): GridData = coroutineScope {
         val total = members.size
         var done = 0
         progress(0, total)
@@ -39,18 +46,12 @@ object MultiMap {
             async(Dispatchers.IO) {
                 val m = try {
                     when (id) {
-                        "icon2i" -> Icon2i.load(MapLayer.RAIN, HOURS) { _, _ -> }.let { d ->
-                            Member(w, d.times) { k, lat, lon -> d.values.getOrNull(k)?.let { Icon2i.sample(it, lat, lon) } ?: Float.NaN }
-                        }
                         "wrf" -> Wrf.load(MapLayer.RAIN, HOURS) { _, _ -> }.let { d ->
                             Member(w, d.times) { k, lat, lon -> d.values.getOrNull(k)?.let { Wrf.sampleAt(it, lat, lon) } ?: Float.NaN }
                         }
-                        "ecmwf" -> Ecmwf.load(MapLayer.RAIN, HOURS + 3) { _, _ -> }.let { d ->
-                            Member(w, d.times, 3) { k, lat, lon -> d.values.getOrNull(k)?.let { d.grid.sample(it, lat, lon) } ?: Float.NaN }
-                        }
-                        else -> IconEu.m.load(MapLayer.RAIN, HOURS) { _, _ -> }.let { d ->
-                            Member(w, d.times) { k, lat, lon -> d.values.getOrNull(k)?.let { d.grid.sample(it, lat, lon) } ?: Float.NaN }
-                        }
+                        "ecmwf" -> gridMember(w, Ecmwf.load(MapLayer.RAIN, HOURS + 3) { _, _ -> }, stepH = 3)
+                        "icon2i" -> gridMember(w, Icon2i.load(MapLayer.RAIN, HOURS) { _, _ -> })
+                        else -> gridMember(w, IconEu.m.load(MapLayer.RAIN, HOURS) { _, _ -> })
                     }
                 } catch (e: Exception) { null }
                 synchronized(this@MultiMap) { done++ }
@@ -61,7 +62,7 @@ object MultiMap {
         val loaded = results.mapNotNull { it.second }
         lastUsed = results.filter { it.second != null }.map { nameOf(it.first) }
         lastMissing = results.filter { it.second == null }.map { nameOf(it.first) }
-        if (loaded.isEmpty()) throw java.io.IOException("Nessun modello disponibile")
+        if (loaded.isEmpty()) throw IOException("Nessun modello disponibile")
         val now = LocalDateTime.now().truncatedTo(ChronoUnit.HOURS)
         // ora per ora, da adesso alle prossime 6 ore
         val times = (0..HOURS).map { now.plusHours(it.toLong()) }
@@ -93,8 +94,8 @@ object MultiMap {
             }
         }
         val ok = times.indices.filter { k -> values[k].any { !it.isNaN() } }
-        if (ok.isEmpty()) throw java.io.IOException("Dati non disponibili")
-        val runId = java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHH"))
+        if (ok.isEmpty()) throw IOException("Dati non disponibili")
+        val runId = ZonedDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
         GridData(runId, ok.map { times[it] }, grid, ok.map { values[it] })
     }
 }

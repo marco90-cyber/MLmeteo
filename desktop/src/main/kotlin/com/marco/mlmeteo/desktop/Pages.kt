@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.marco.mlmeteo.AppState
+import com.marco.mlmeteo.alertColor
 import com.marco.mlmeteo.Fmt
 import com.marco.mlmeteo.IconSets
 import com.marco.mlmeteo.LocalAppColors
@@ -67,9 +68,11 @@ import java.time.format.DateTimeFormatter
 
 // ------------------------------------------------------------------ Località
 
+/** Ricerca comandabile dall'autoverifica (--selftest). */
 object Dbg {
     var query by mutableStateOf("")
-    var lastResults: List<Place> = emptyList() }
+    var lastResults: List<Place> = emptyList()
+}
 
 @Composable
 fun PlacesPage() {
@@ -155,9 +158,8 @@ fun AlertsPage() {
             all.filter { it.second.isNotEmpty() }.forEach { (p, list) ->
                 Text(p.name, color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 list.sortedByDescending { it.level }.forEach { a ->
-                    val col = when (a.level) { 3 -> Color(0xFFE53935); 2 -> Color(0xFFFB8C00); else -> Color(0xFFFDD835) }
                     Row(Modifier.fillMaxWidth().uiCard().padding(12.dp)) {
-                        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(col))
+                        Box(Modifier.width(4.dp).height(48.dp).clip(RoundedCornerShape(2.dp)).background(alertColor(a.level)))
                         Spacer(Modifier.width(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("Allerta ${levelName(a.level)} · ${a.title}", color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -237,17 +239,14 @@ private fun Toggle(v: Boolean, on: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun Choices(items: List<Pair<String, String>>, value: String, on: (String) -> Unit) = Tabs(items, value, on)
-
-@Composable
 private fun LookSettings() {
     val c = LocalAppColors.current
     val s = AppState.settings
     SetRow("Stile dell'interfaccia", UiStyles.firstOrNull { it.first == s.uiStyle }?.third) {
-        Choices(UiStyles.map { it.first to it.second }, s.uiStyle) { v -> AppState.update { it.copy(uiStyle = v) } }
+        Tabs(UiStyles.map { it.first to it.second }, s.uiStyle) { v -> AppState.update { it.copy(uiStyle = v) } }
     }
     SetRow("Modalità") {
-        Choices(listOf("auto" to "Come Windows", "light" to "Chiaro", "dark" to "Scuro", "amoled" to "AMOLED"), s.mode) { v -> AppState.update { it.copy(mode = v) } }
+        Tabs(listOf("auto" to "Come Windows", "light" to "Chiaro", "dark" to "Scuro", "amoled" to "AMOLED"), s.mode) { v -> AppState.update { it.copy(mode = v) } }
     }
     SetRow("Colore d'accento di Windows", "Altrimenti usa il colore scelto qui sotto") { Toggle(s.useWallpaper) { v -> AppState.update { it.copy(useWallpaper = v) } } }
     Row(Modifier.fillMaxWidth().uiCard().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -258,7 +257,7 @@ private fun LookSettings() {
         }
     }
     SetRow("Animazioni", "Icone e sfondo dell'intestazione") {
-        Choices(listOf("once" to "All'apertura", "always" to "Sempre", "icons" to "Solo icone", "off" to "No"), s.animations) { v -> AppState.update { it.copy(animations = v) } }
+        Tabs(listOf("once" to "All'apertura", "always" to "Sempre", "icons" to "Solo icone", "off" to "No"), s.animations) { v -> AppState.update { it.copy(animations = v) } }
     }
     SetRow("Zoom", "Ctrl + rotellina non serve: scegli qui la grandezza di testo e schede") {
         Slider(AppState.zoom.toFloat(), { AppState.zoom = (it / 10).toInt() * 10; AppState.save() }, valueRange = 90f..150f, modifier = Modifier.width(220.dp),
@@ -306,12 +305,12 @@ private fun SourceSettings() {
 @Composable
 private fun UnitSettings() {
     val s = AppState.settings
-    SetRow("Temperatura") { Choices(listOf("C" to "°C", "F" to "°F"), s.tempUnit) { v -> AppState.update { it.copy(tempUnit = v) } } }
-    SetRow("Vento") { Choices(listOf("kmh" to "km/h", "ms" to "m/s", "kn" to "nodi", "bft" to "Beaufort"), s.windUnit) { v -> AppState.update { it.copy(windUnit = v) } } }
-    SetRow("Pioggia") { Choices(listOf("mm" to "mm", "in" to "pollici"), s.rainUnit) { v -> AppState.update { it.copy(rainUnit = v) } } }
-    SetRow("Pressione") { Choices(listOf("hpa" to "hPa", "mmhg" to "mmHg", "inhg" to "inHg"), s.pressureUnit) { v -> AppState.update { it.copy(pressureUnit = v) } } }
+    SetRow("Temperatura") { Tabs(listOf("C" to "°C", "F" to "°F"), s.tempUnit) { v -> AppState.update { it.copy(tempUnit = v) } } }
+    SetRow("Vento") { Tabs(listOf("kmh" to "km/h", "ms" to "m/s", "kn" to "nodi", "bft" to "Beaufort"), s.windUnit) { v -> AppState.update { it.copy(windUnit = v) } } }
+    SetRow("Pioggia") { Tabs(listOf("mm" to "mm", "in" to "pollici"), s.rainUnit) { v -> AppState.update { it.copy(rainUnit = v) } } }
+    SetRow("Pressione") { Tabs(listOf("hpa" to "hPa", "mmhg" to "mmHg", "inhg" to "inHg"), s.pressureUnit) { v -> AppState.update { it.copy(pressureUnit = v) } } }
     SetRow("Orologio a 24 ore") { Toggle(s.clock24) { v -> AppState.update { it.copy(clock24 = v) } } }
-    SetRow("Giorni di previsione") { Choices(listOf("7" to "7", "10" to "10", "14" to "14", "16" to "16"), s.daysCount.toString()) { v -> AppState.update { it.copy(daysCount = v.toInt()) } } }
+    SetRow("Giorni di previsione") { Tabs(listOf("7" to "7", "10" to "10", "14" to "14", "16" to "16"), s.daysCount.toString()) { v -> AppState.update { it.copy(daysCount = v.toInt()) } } }
 }
 
 @Composable
@@ -319,7 +318,7 @@ private fun NotifSettings() {
     val s = AppState.settings
     SetRow("Allerte meteo", "Notifica di Windows per la località principale") { Toggle(s.notifAlerts) { v -> AppState.update { it.copy(notifAlerts = v) } } }
     SetRow("Livello minimo") {
-        Choices(listOf("1" to "Gialla", "2" to "Arancione", "3" to "Rossa"), s.alertMinLevel.toString()) { v -> AppState.update { it.copy(alertMinLevel = v.toInt()) } }
+        Tabs(listOf("1" to "Gialla", "2" to "Arancione", "3" to "Rossa"), s.alertMinLevel.toString()) { v -> AppState.update { it.copy(alertMinLevel = v.toInt()) } }
     }
     SetRow("Vento forte", "Calcolata dalla previsione: raffiche da 60 km/h (grave da 75)") {
         Toggle(s.alertWind) { v -> AppState.update { it.copy(alertWind = v) }; AppState.refreshAlerts() }
@@ -339,7 +338,7 @@ private fun SystemSettings() {
         Toggle(AppState.autostart) { AppState.autostart = it; WinSys.setAutostart(it); AppState.save() }
     }
     SetRow("Aggiornamento automatico") {
-        Choices(listOf("30" to "30 min", "60" to "1 ora", "120" to "2 ore", "180" to "3 ore"), s.updateFreq.toString()) { v -> AppState.update { it.copy(updateFreq = v.toInt()) } }
+        Tabs(listOf("30" to "30 min", "60" to "1 ora", "120" to "2 ore", "180" to "3 ore"), s.updateFreq.toString()) { v -> AppState.update { it.copy(updateFreq = v.toInt()) } }
     }
 }
 
@@ -374,7 +373,7 @@ private fun InfoSettings() {
     }
     var showLog by remember { mutableStateOf(false) }
     var verbose by remember { mutableStateOf(Log.verbose) }
-    SetRow("Registro (log)", "Memoria: ${Log.memory()} · ${Log.file.absolutePath}") {
+    SetRow("Registro (log)", "Memoria: ${Log.memory()} · ${Log.file?.absolutePath}") {
         Text(if (showLog) "Nascondi" else "Mostra", color = c.accent, fontSize = 14.sp, modifier = Modifier.clickable { showLog = !showLog })
         Spacer(Modifier.width(16.dp))
         Text("Apri cartella", color = c.accent, fontSize = 14.sp, modifier = Modifier.clickable {

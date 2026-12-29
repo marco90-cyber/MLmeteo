@@ -56,10 +56,4 @@ object Sources {
 }
 
 /** Il radar osservato è solo quello della Protezione Civile. */
-enum class RadarSource(val id: String, val title: String, val info: String, val available: Boolean) {
-    DPC("dpc", "Protezione Civile (Italia)", "Radar nazionale dettagliato (1 km) ogni 10 minuti, ultima ora più il radar previsto per i prossimi 60 minuti.", true);
-
-    companion object {
-        fun byId(@Suppress("UNUSED_PARAMETER") id: String) = DPC
-    }
-}
+const val RADAR_NAME = "Protezione Civile"

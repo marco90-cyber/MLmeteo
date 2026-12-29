@@ -16,9 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -29,7 +27,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -77,7 +74,6 @@ fun SectionTitle(text: String) {
 
 @Composable
 fun CardBox(modifier: Modifier = Modifier, padding: Int = 16, content: @Composable ColumnScope.() -> Unit) {
-    val c = LocalAppColors.current
     Column(
         modifier.fillMaxWidth().uiCard().padding(padding.dp),
         content = content,
@@ -90,7 +86,6 @@ private val LocalInGroup = androidx.compose.runtime.compositionLocalOf { false }
 /** Gruppo di righe impostazioni nello stile di MLauncher (MLTheme): angoli da 28 dp, voci separate da un filo di spazio. */
 @Composable
 fun Group(content: @Composable ColumnScope.() -> Unit) {
-    val c = LocalAppColors.current
     androidx.compose.runtime.CompositionLocalProvider(LocalInGroup provides true) {
         Column(Modifier.fillMaxWidth().uiCard(group = true), content = content)
     }

@@ -1,8 +1,7 @@
 package com.marco.mlmeteo
 
-import android.content.Intent
-
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -23,9 +22,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+
 
 enum class Screen { HOME, SOURCES, PLACES, SETTINGS, APPEARANCE, HOME_ITEMS, UNITS, NOTIFICATIONS, API_KEYS, INFO, RADAR, WIDGETS, HOURLY }
 

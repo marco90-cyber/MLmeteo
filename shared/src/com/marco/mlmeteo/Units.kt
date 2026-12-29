@@ -1,9 +1,23 @@
 package com.marco.mlmeteo
 
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/** Data e ora del telefono per un istante in millisecondi. */
+fun localDateTime(millis: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault())
+
+/** Nome breve del giorno ("Lun"). */
+fun shortDay(d: LocalDate): String =
+    d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ITALY).replaceFirstChar { it.uppercase() }.trimEnd('.')
+
+/** Coordinata per gli indirizzi web (sempre con il punto decimale). */
+internal fun coord(x: Double): String = String.format(Locale.US, "%.4f", x)
 
 /** Conversioni e testi secondo le unità scelte. */
 class Fmt(private val s: Settings) {

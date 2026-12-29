@@ -60,28 +60,20 @@ object KeyedSources {
 
     // ------------------------------------------------------------------ utilità
 
-    private fun JSONObject.num(k: String): Double = if (has(k) && !isNull(k)) optDouble(k) else Double.NaN
-    private fun JSONArray.num(i: Int): Double = if (i < length() && !isNull(i)) optDouble(i) else Double.NaN
-
     /** Numero in un oggetto annidato: path("Temperature", "Metric", "Value"). */
     private fun JSONObject.n(vararg path: String): Double {
         var o: JSONObject = this
         for (i in 0 until path.size - 1) o = o.optJSONObject(path[i]) ?: return Double.NaN
-        return o.num(path.last())
+        return o.d(path.last())
     }
 
-    private fun ll(place: Place) = String.format(Locale.US, "%.4f", place.lat) + "," + String.format(Locale.US, "%.4f", place.lon)
-    private fun lat(place: Place) = String.format(Locale.US, "%.4f", place.lat)
-    private fun lon(place: Place) = String.format(Locale.US, "%.4f", place.lon)
+    private fun lat(place: Place) = coord(place.lat)
+    private fun lon(place: Place) = coord(place.lon)
+    private fun ll(place: Place) = lat(place) + "," + lon(place)
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     private fun ms(v: Double) = if (v.ok()) v * 3.6 else Double.NaN
     private fun km(v: Double) = if (v.ok()) v * 1000.0 else Double.NaN
     private fun local(epochSec: Long, off: ZoneOffset): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochSecond(epochSec), off)
-
-    private fun sev(code: Int) = when (skyOf(code)) {
-        Sky.CLEAR -> 0; Sky.PARTLY -> 1; Sky.CLOUDY -> 2; Sky.FOG -> 3
-        Sky.DRIZZLE -> 4; Sky.RAIN -> 5; Sky.SNOW -> 6; Sky.STORM -> 7
-    }
 
     private fun fillCurrent(c: Current, b: Current) = c.copy(
         feels = if (c.feels.ok()) c.feels else c.temp,
@@ -93,7 +85,7 @@ object KeyedSources {
         pressure = if (c.pressure.ok()) c.pressure else b.pressure,
         visibility = if (c.visibility.ok()) c.visibility else b.visibility,
         uv = if (c.uv.ok()) c.uv else b.uv,
-        precip = if (c.precip.ok()) c.precip else 0.0,
+        precip = c.precip.orZero(),
     )
 
     private fun daysFromPoints(pts: List<P>, today: LocalDate, curTemp: Double): List<Day> {
@@ -105,7 +97,7 @@ object KeyedSources {
             val rain = list.map { it.precip }.filter { it.ok() }
             out += Day(
                 date = date,
-                code = list.map { it.code }.maxByOrNull { sev(it) } ?: 3,
+                code = list.map { it.code }.maxByOrNull { severity(it) } ?: 3,
                 tMax = temps.maxOrNull() ?: Double.NaN, tMin = temps.minOrNull() ?: Double.NaN,
                 precipProb = list.map { it.pop }.filter { it.ok() }.maxOrNull() ?: Double.NaN,
                 precipSum = if (rain.isEmpty()) Double.NaN else rain.sum(),
@@ -169,14 +161,14 @@ object KeyedSources {
         val w = c.optJSONObject("wind")
         val wx = c.optJSONArray("weather")?.optJSONObject(0)
         val cur = Current(
-            temp = m.num("temp"), feels = m.num("feels_like"),
+            temp = m.d("temp"), feels = m.d("feels_like"),
             code = owmToWmo(wx?.optInt("id", 804) ?: 804),
             isDay = wx?.optString("icon")?.endsWith("n")?.not() ?: base.forecast.current.isDay,
-            humidity = m.num("humidity"), dewPoint = Double.NaN,
-            windSpeed = ms(w?.num("speed") ?: Double.NaN), windDir = w?.num("deg") ?: Double.NaN,
-            windGusts = ms(w?.num("gust") ?: Double.NaN),
-            pressure = m.num("pressure"), visibility = c.num("visibility"), uv = Double.NaN,
-            precip = c.optJSONObject("rain")?.num("1h") ?: Double.NaN,
+            humidity = m.d("humidity"), dewPoint = Double.NaN,
+            windSpeed = ms(w?.d("speed") ?: Double.NaN), windDir = w?.d("deg") ?: Double.NaN,
+            windGusts = ms(w?.d("gust") ?: Double.NaN),
+            pressure = m.d("pressure"), visibility = c.d("visibility"), uv = Double.NaN,
+            precip = c.optJSONObject("rain")?.d("1h") ?: Double.NaN,
         )
         val list = f.optJSONArray("list") ?: JSONArray()
         val pts = ArrayList<P>()
@@ -184,14 +176,14 @@ object KeyedSources {
             val e = list.getJSONObject(i)
             val mm = e.optJSONObject("main") ?: continue
             val ww = e.optJSONObject("wind")
-            val rain = (e.optJSONObject("rain")?.num("3h") ?: 0.0).let { if (it.ok()) it else 0.0 } +
-                (e.optJSONObject("snow")?.num("3h") ?: 0.0).let { if (it.ok()) it else 0.0 }
+            val rain = (e.optJSONObject("rain")?.d("3h") ?: 0.0).orZero() +
+                (e.optJSONObject("snow")?.d("3h") ?: 0.0).orZero()
             pts += P(
-                t = local(e.getLong("dt"), off), temp = mm.num("temp"),
+                t = local(e.getLong("dt"), off), temp = mm.d("temp"),
                 code = owmToWmo(e.optJSONArray("weather")?.optJSONObject(0)?.optInt("id", 804) ?: 804),
                 isDay = e.optJSONObject("sys")?.optString("pod")?.let { it == "d" },
-                pop = e.num("pop") * 100.0, precip = rain / 3.0,
-                wind = ms(ww?.num("speed") ?: Double.NaN), dir = ww?.num("deg") ?: Double.NaN, gust = ms(ww?.num("gust") ?: Double.NaN),
+                pop = e.d("pop") * 100.0, precip = rain / 3.0,
+                wind = ms(ww?.d("speed") ?: Double.NaN), dir = ww?.d("deg") ?: Double.NaN, gust = ms(ww?.d("gust") ?: Double.NaN),
             )
         }
         return build(base, name, cur, pts, null)
@@ -204,13 +196,13 @@ object KeyedSources {
         val o = JSONObject(Net.get("https://api.weatherapi.com/v1/forecast.json?key=${enc(key)}&q=${ll(place)}&days=14&aqi=no&alerts=no"))
         val c = o.getJSONObject("current")
         val cur = Current(
-            temp = c.num("temp_c"), feels = c.num("feelslike_c"),
+            temp = c.d("temp_c"), feels = c.d("feelslike_c"),
             code = weatherApiToWmo(c.optJSONObject("condition")?.optInt("code", 1009) ?: 1009),
             isDay = c.optInt("is_day", 1) == 1,
-            humidity = c.num("humidity"), dewPoint = c.num("dewpoint_c"),
-            windSpeed = c.num("wind_kph"), windDir = c.num("wind_degree"), windGusts = c.num("gust_kph"),
-            pressure = c.num("pressure_mb"), visibility = km(c.num("vis_km")), uv = c.num("uv"),
-            precip = c.num("precip_mm"),
+            humidity = c.d("humidity"), dewPoint = c.d("dewpoint_c"),
+            windSpeed = c.d("wind_kph"), windDir = c.d("wind_degree"), windGusts = c.d("gust_kph"),
+            pressure = c.d("pressure_mb"), visibility = km(c.d("vis_km")), uv = c.d("uv"),
+            precip = c.d("precip_mm"),
         )
         val pts = ArrayList<P>()
         val days = ArrayList<Day>()
@@ -224,10 +216,10 @@ object KeyedSources {
                 val h = hs.getJSONObject(j)
                 val t = try { LocalDateTime.parse(h.getString("time").replace(' ', 'T')) } catch (e: Exception) { continue }
                 pts += P(
-                    t = t, temp = h.num("temp_c"), code = weatherApiToWmo(h.optJSONObject("condition")?.optInt("code", 1009) ?: 1009),
+                    t = t, temp = h.d("temp_c"), code = weatherApiToWmo(h.optJSONObject("condition")?.optInt("code", 1009) ?: 1009),
                     isDay = h.optInt("is_day", 1) == 1,
-                    pop = maxOf(h.num("chance_of_rain").let { if (it.ok()) it else 0.0 }, h.num("chance_of_snow").let { if (it.ok()) it else 0.0 }),
-                    precip = h.num("precip_mm"), wind = h.num("wind_kph"), dir = h.num("wind_degree"), gust = h.num("gust_kph"),
+                    pop = maxOf(h.d("chance_of_rain").orZero(), h.d("chance_of_snow").orZero()),
+                    precip = h.d("precip_mm"), wind = h.d("wind_kph"), dir = h.d("wind_degree"), gust = h.d("gust_kph"),
                 )
             }
             val dy = d.getJSONObject("day")
@@ -237,10 +229,10 @@ object KeyedSources {
             } catch (e: Exception) { null }
             days += Day(
                 date = date, code = weatherApiToWmo(dy.optJSONObject("condition")?.optInt("code", 1009) ?: 1009),
-                tMax = dy.num("maxtemp_c"), tMin = dy.num("mintemp_c"),
-                precipProb = maxOf(dy.num("daily_chance_of_rain").let { if (it.ok()) it else 0.0 }, dy.num("daily_chance_of_snow").let { if (it.ok()) it else 0.0 }),
-                precipSum = dy.num("totalprecip_mm"),
-                sunrise = astroTime("sunrise"), sunset = astroTime("sunset"), uvMax = dy.num("uv"),
+                tMax = dy.d("maxtemp_c"), tMin = dy.d("mintemp_c"),
+                precipProb = maxOf(dy.d("daily_chance_of_rain").orZero(), dy.d("daily_chance_of_snow").orZero()),
+                precipSum = dy.d("totalprecip_mm"),
+                sunrise = astroTime("sunrise"), sunset = astroTime("sunset"), uvMax = dy.d("uv"),
             )
         }
         return build(base, name, cur, pts, days)
@@ -261,11 +253,11 @@ object KeyedSources {
         val cur = Current(
             temp = c.n("Temperature", "Metric", "Value"), feels = c.n("RealFeelTemperature", "Metric", "Value"),
             code = accuToWmo(c.optInt("WeatherIcon", 7)), isDay = c.optBoolean("IsDayTime", base.forecast.current.isDay),
-            humidity = c.num("RelativeHumidity"), dewPoint = c.n("DewPoint", "Metric", "Value"),
+            humidity = c.d("RelativeHumidity"), dewPoint = c.n("DewPoint", "Metric", "Value"),
             windSpeed = c.n("Wind", "Speed", "Metric", "Value"), windDir = c.n("Wind", "Direction", "Degrees"),
             windGusts = c.n("WindGust", "Speed", "Metric", "Value"),
             pressure = c.n("Pressure", "Metric", "Value"), visibility = km(c.n("Visibility", "Metric", "Value")),
-            uv = c.num("UVIndex"), precip = c.n("Precip1hr", "Metric", "Value"),
+            uv = c.d("UVIndex"), precip = c.n("Precip1hr", "Metric", "Value"),
         )
         val pts = ArrayList<P>()
         try {
@@ -275,7 +267,7 @@ object KeyedSources {
                 pts += P(
                     t = OffsetDateTime.parse(h.getString("DateTime")).toLocalDateTime(),
                     temp = h.n("Temperature", "Value"), code = accuToWmo(h.optInt("WeatherIcon", 7)),
-                    isDay = h.optBoolean("IsDaylight", true), pop = h.num("PrecipitationProbability"),
+                    isDay = h.optBoolean("IsDaylight", true), pop = h.d("PrecipitationProbability"),
                     precip = h.n("TotalLiquid", "Value"), wind = h.n("Wind", "Speed", "Value"),
                     dir = h.n("Wind", "Direction", "Degrees"), gust = h.n("WindGust", "Speed", "Value"),
                 )
@@ -312,12 +304,12 @@ object KeyedSources {
         val q = "lat=${lat(place)}&lon=${lon(place)}&units=M&key=${enc(key)}"
         val c = JSONObject(Net.get("https://api.weatherbit.io/v2.0/current?$q")).getJSONArray("data").getJSONObject(0)
         val cur = Current(
-            temp = c.num("temp"), feels = c.num("app_temp"),
+            temp = c.d("temp"), feels = c.d("app_temp"),
             code = owmToWmo(c.optJSONObject("weather")?.optInt("code", 804) ?: 804),
             isDay = c.optString("pod", "d") != "n",
-            humidity = c.num("rh"), dewPoint = c.num("dewpt"),
-            windSpeed = ms(c.num("wind_spd")), windDir = c.num("wind_dir"), windGusts = Double.NaN,
-            pressure = c.num("pres"), visibility = km(c.num("vis")), uv = c.num("uv"), precip = c.num("precip"),
+            humidity = c.d("rh"), dewPoint = c.d("dewpt"),
+            windSpeed = ms(c.d("wind_spd")), windDir = c.d("wind_dir"), windGusts = Double.NaN,
+            pressure = c.d("pres"), visibility = km(c.d("vis")), uv = c.d("uv"), precip = c.d("precip"),
         )
         val pts = ArrayList<P>()
         // le previsioni orarie sono solo nei piani a pagamento: se mancano si usa Open-Meteo per le ore
@@ -326,10 +318,10 @@ object KeyedSources {
             for (i in 0 until arr.length()) {
                 val h = arr.getJSONObject(i)
                 pts += P(
-                    t = LocalDateTime.parse(h.getString("timestamp_local")), temp = h.num("temp"),
+                    t = LocalDateTime.parse(h.getString("timestamp_local")), temp = h.d("temp"),
                     code = owmToWmo(h.optJSONObject("weather")?.optInt("code", 804) ?: 804),
-                    isDay = h.optString("pod", "d") != "n", pop = h.num("pop"), precip = h.num("precip"),
-                    wind = ms(h.num("wind_spd")), dir = h.num("wind_dir"), gust = ms(h.num("wind_gust_spd")),
+                    isDay = h.optString("pod", "d") != "n", pop = h.d("pop"), precip = h.d("precip"),
+                    wind = ms(h.d("wind_spd")), dir = h.d("wind_dir"), gust = ms(h.d("wind_gust_spd")),
                 )
             }
         } catch (e: IOException) { }
@@ -342,10 +334,10 @@ object KeyedSources {
                 list += Day(
                     date = LocalDate.parse(d.getString("valid_date")),
                     code = owmToWmo(d.optJSONObject("weather")?.optInt("code", 804) ?: 804),
-                    tMax = d.num("max_temp"), tMin = d.num("min_temp"), precipProb = d.num("pop"), precipSum = d.num("precip"),
-                    sunrise = d.num("sunrise_ts").takeIf { it.ok() }?.let { local(it.toLong(), off) },
-                    sunset = d.num("sunset_ts").takeIf { it.ok() }?.let { local(it.toLong(), off) },
-                    uvMax = d.num("uv"),
+                    tMax = d.d("max_temp"), tMin = d.d("min_temp"), precipProb = d.d("pop"), precipSum = d.d("precip"),
+                    sunrise = d.d("sunrise_ts").takeIf { it.ok() }?.let { local(it.toLong(), off) },
+                    sunset = d.d("sunset_ts").takeIf { it.ok() }?.let { local(it.toLong(), off) },
+                    uvMax = d.d("uv"),
                 )
             }
             days = list
@@ -386,21 +378,21 @@ object KeyedSources {
         val ob0 = p.optJSONArray("observations")?.optJSONObject(0)
         val o = ob0?.optJSONObject("observation") ?: ob0 ?: throw IOException("HERE: nessun dato")
         val cur = Current(
-            temp = o.num("temperature"), feels = o.num("comfort"),
+            temp = o.d("temperature"), feels = o.d("comfort"),
             code = hereToWmo(o.optString("iconName")), isDay = o.optString("daylight", "D") != "N",
-            humidity = o.num("humidity"), dewPoint = o.num("dewPoint"),
-            windSpeed = o.num("windSpeed"), windDir = o.num("windDirection"), windGusts = Double.NaN,
-            pressure = o.num("barometerPressure"), visibility = km(o.num("visibility")), uv = o.num("uvIndex"),
+            humidity = o.d("humidity"), dewPoint = o.d("dewPoint"),
+            windSpeed = o.d("windSpeed"), windDir = o.d("windDirection"), windGusts = Double.NaN,
+            pressure = o.d("barometerPressure"), visibility = km(o.d("visibility")), uv = o.d("uvIndex"),
             precip = Double.NaN,
         )
         val pts = ArrayList<P>()
         for (h in flat(p.optJSONArray("hourlyForecasts"))) {
             val t = hereTime(h.optString("time")) ?: continue
             pts += P(
-                t = t, temp = h.num("temperature"), code = hereToWmo(h.optString("iconName")),
-                isDay = h.optString("daylight", "D") != "N", pop = h.num("precipitationProbability"),
-                precip = (h.num("rainFall").let { if (it.ok()) it else 0.0 }) + (h.num("snowFall").let { if (it.ok()) it else 0.0 }),
-                wind = h.num("windSpeed"), dir = h.num("windDirection"),
+                t = t, temp = h.d("temperature"), code = hereToWmo(h.optString("iconName")),
+                isDay = h.optString("daylight", "D") != "N", pop = h.d("precipitationProbability"),
+                precip = h.d("rainFall").orZero() + h.d("snowFall").orZero(),
+                wind = h.d("windSpeed"), dir = h.d("windDirection"),
             )
         }
         val list = ArrayList<Day>()
@@ -408,9 +400,9 @@ object KeyedSources {
             val t = hereTime(d.optString("time")) ?: continue
             list += Day(
                 date = t.toLocalDate(), code = hereToWmo(d.optString("iconName")),
-                tMax = d.num("highTemperature"), tMin = d.num("lowTemperature"),
-                precipProb = d.num("precipitationProbability"), precipSum = Double.NaN,
-                sunrise = null, sunset = null, uvMax = d.num("uvIndex"),
+                tMax = d.d("highTemperature"), tMin = d.d("lowTemperature"),
+                precipProb = d.d("precipitationProbability"), precipSum = Double.NaN,
+                sunrise = null, sunset = null, uvMax = d.d("uvIndex"),
             )
         }
         return build(base, name, cur, pts, list.filter { it.tMax.ok() && it.tMin.ok() })
@@ -430,34 +422,34 @@ object KeyedSources {
             val e = hourly.getJSONObject(i)
             val v = e.optJSONObject("values") ?: continue
             pts += P(
-                t = at(e.getString("time")), temp = v.num("temperature"), code = tomorrowToWmo(v.optInt("weatherCode", 1001)),
-                pop = v.num("precipitationProbability"), precip = v.num("precipitationIntensity"),
-                wind = ms(v.num("windSpeed")), dir = v.num("windDirection"), gust = ms(v.num("windGust")),
+                t = at(e.getString("time")), temp = v.d("temperature"), code = tomorrowToWmo(v.optInt("weatherCode", 1001)),
+                pop = v.d("precipitationProbability"), precip = v.d("precipitationIntensity"),
+                wind = ms(v.d("windSpeed")), dir = v.d("windDirection"), gust = ms(v.d("windGust")),
             )
         }
         val v0 = hourly.getJSONObject(0).getJSONObject("values")
         val cur = Current(
-            temp = v0.num("temperature"), feels = v0.num("temperatureApparent"),
+            temp = v0.d("temperature"), feels = v0.d("temperatureApparent"),
             code = tomorrowToWmo(v0.optInt("weatherCode", 1001)), isDay = base.forecast.current.isDay,
-            humidity = v0.num("humidity"), dewPoint = v0.num("dewPoint"),
-            windSpeed = ms(v0.num("windSpeed")), windDir = v0.num("windDirection"), windGusts = ms(v0.num("windGust")),
-            pressure = v0.num("pressureSeaLevel"), visibility = km(v0.num("visibility")), uv = v0.num("uvIndex"),
-            precip = v0.num("precipitationIntensity"),
+            humidity = v0.d("humidity"), dewPoint = v0.d("dewPoint"),
+            windSpeed = ms(v0.d("windSpeed")), windDir = v0.d("windDirection"), windGusts = ms(v0.d("windGust")),
+            pressure = v0.d("pressureSeaLevel"), visibility = km(v0.d("visibility")), uv = v0.d("uvIndex"),
+            precip = v0.d("precipitationIntensity"),
         )
         val list = ArrayList<Day>()
         val da = tl.optJSONArray("daily") ?: JSONArray()
         for (i in 0 until da.length()) {
             val e = da.getJSONObject(i)
             val v = e.optJSONObject("values") ?: continue
-            val code = listOf("weatherCodeMax", "weatherCodeFullDay", "weatherCodeDay").map { v.num(it) }.firstOrNull { it.ok() }?.toInt() ?: 1001
+            val code = listOf("weatherCodeMax", "weatherCodeFullDay", "weatherCodeDay").map { v.d(it) }.firstOrNull { it.ok() }?.toInt() ?: 1001
             list += Day(
                 date = at(e.getString("time")).toLocalDate(), code = tomorrowToWmo(code),
-                tMax = v.num("temperatureMax"), tMin = v.num("temperatureMin"),
-                precipProb = listOf("precipitationProbabilityMax", "precipitationProbabilityAvg").map { v.num(it) }.firstOrNull { it.ok() } ?: Double.NaN,
-                precipSum = v.num("rainAccumulationSum"),
+                tMax = v.d("temperatureMax"), tMin = v.d("temperatureMin"),
+                precipProb = listOf("precipitationProbabilityMax", "precipitationProbabilityAvg").map { v.d(it) }.firstOrNull { it.ok() } ?: Double.NaN,
+                precipSum = v.d("rainAccumulationSum"),
                 sunrise = v.optString("sunriseTime").takeIf { it.isNotBlank() }?.let { try { at(it) } catch (e: Exception) { null } },
                 sunset = v.optString("sunsetTime").takeIf { it.isNotBlank() }?.let { try { at(it) } catch (e: Exception) { null } },
-                uvMax = v.num("uvIndexMax"),
+                uvMax = v.d("uvIndexMax"),
             )
         }
         return build(base, name, cur, pts, list.filter { it.tMax.ok() && it.tMin.ok() })

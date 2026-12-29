@@ -44,20 +44,14 @@ object AppState {
     fun init() {
         if (initDone) return
         initDone = true
-        AlertsRepo.cacheDir = cache
         AlertsRepo.logger = { Log.w(it) }
-        // cartella dei file scaricati per radar e mappe dei modelli
-        Icon2i.cacheDir = cache
-        Wrf.cacheDir = cache
-        Gfs.cacheDir = cache
-        IconEu.m.cacheDir = cache
-        IconD2.m.cacheDir = cache
-        Ecmwf.cacheDir = cache
+        AlertsRepo.cacheDir = cache
+        modelCacheDir = cache
         load()
         if (selectedId.isBlank()) selectedId = mainPlace()?.id ?: ""
     }
 
-    fun mainPlace(): Place? = places.firstOrNull { it.id == settings.mainPlaceId } ?: places.firstOrNull()
+    fun mainPlace(): Place? = places.pickMain(settings)
     fun selected(): Place? = places.firstOrNull { it.id == selectedId } ?: mainPlace()
 
     fun update(f: (Settings) -> Settings) {
@@ -79,27 +73,25 @@ object AppState {
                 forecasts[p.id] = WeatherRepo.forecast(p, Sources.byId(settings.sourceId), settings.apiKeys)
                 errors.remove(p.id)
                 Log.d("Previsioni ${p.name} (${settings.sourceId}) in ${System.currentTimeMillis() - t0} ms")
-                saveForecastStamp()
             } catch (e: Exception) {
                 errors[p.id] = e.message ?: "Errore"
                 Log.e("Previsioni ${p.name} non riuscite", e)
             }
             loading = false
             try { WeatherRepo.airQuality(p)?.let { air[p.id] = it } } catch (e: Exception) { }
-            try { alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings) } catch (e: Exception) { }
-            Desktop.onDataChanged()
+            loadAlerts(p)
         }
     }
 
     fun refreshAll(force: Boolean = false) = places.toList().forEach { refresh(it, force) }
 
-    /** Ricalcola le allerte (ad es. dopo aver cambiato le impostazioni) senza riscaricare le previsioni. */
-    fun refreshAlerts() = places.toList().forEach { p ->
-        scope.launch {
-            try { alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings) } catch (e: Exception) { }
-            Desktop.onDataChanged()
-        }
+    private suspend fun loadAlerts(p: Place) {
+        try { alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings) } catch (e: Exception) { }
+        Desktop.onDataChanged()
     }
+
+    /** Ricalcola le allerte (ad es. dopo aver cambiato le impostazioni) senza riscaricare le previsioni. */
+    fun refreshAlerts() = places.toList().forEach { p -> scope.launch { loadAlerts(p) } }
 
     // ------------------------------------------------------------------ località
 
@@ -133,8 +125,6 @@ object AppState {
     // ------------------------------------------------------------------ salvataggio
 
     private val file get() = File(dir, "impostazioni.json")
-
-    private fun saveForecastStamp() {}
 
     fun save() {
         val s = settings
@@ -183,7 +173,7 @@ object AppState {
                 alertMinLevel = o.optInt("alertMinLevel", d.alertMinLevel),
                 notifRain = o.optBoolean("notifRain", d.notifRain),
                 updateFreq = o.optInt("updateFreq", d.updateFreq),
-                radarModel = o.optString("radarModel", d.radarModel),
+                radarModel = validRadarModel(o.optString("radarModel", d.radarModel)),
                 hidden = o.optJSONArray("hidden")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: d.hidden,
                 homeOrder = o.optJSONArray("homeOrder")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: d.homeOrder,
             )

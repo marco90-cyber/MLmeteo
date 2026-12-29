@@ -18,8 +18,7 @@ android {
         versionName = "1.0.$build"
     }
 
-    // Chiave fissa inclusa nel progetto: tutte le build (anche da GitHub Actions)
-    // hanno la stessa firma, quindi l'APK si aggiorna sopra la versione già installata.
+    // Tutte le build di GitHub Actions hanno la stessa firma: l'APK si aggiorna sopra la versione già installata.
     // La chiave di firma non è nel repository: arriva dai Secrets di GitHub (variabili d'ambiente).
     // Senza chiave (build locale) si usa la firma di debug di Android.
     val ksFile = System.getenv("KEYSTORE_FILE")

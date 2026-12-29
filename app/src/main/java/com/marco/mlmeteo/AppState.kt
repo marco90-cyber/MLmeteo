@@ -73,12 +73,7 @@ object AppState {
         inited = true
         app = ctx.applicationContext
         AppLog.init(app)
-        Icon2i.cacheDir = app.cacheDir
-        Wrf.cacheDir = app.cacheDir
-        Gfs.cacheDir = app.cacheDir
-        IconEu.m.cacheDir = app.cacheDir
-        IconD2.m.cacheDir = app.cacheDir
-        Ecmwf.cacheDir = app.cacheDir
+        modelCacheDir = app.cacheDir
         AlertsRepo.cacheDir = app.cacheDir
         // senza chiavi API: il Keystore all'avvio sul thread principale può bloccare l'app; le chiavi si caricano subito dopo in background
         settings = Prefs.loadSettings(app, withKeys = false)
@@ -93,7 +88,7 @@ object AppState {
     }
 
     /** Località principale (quella con la campanella): riceve allerte e notifiche. */
-    fun mainPlace(): Place? = places.firstOrNull { it.id == settings.mainPlaceId } ?: places.firstOrNull()
+    fun mainPlace(): Place? = places.pickMain(settings)
 
     /** Località mostrate, nell'ordine: GPS (se attivo) e poi quelle salvate. */
     val places: List<Place>
@@ -147,24 +142,26 @@ object AppState {
 
     // ------------------------------------------------------------------ previsioni
 
+    /** La località aperta e quella principale: le uniche da tenere sempre aggiornate. */
+    private fun activePlaces() = listOfNotNull(places.getOrNull(Nav.page), mainPlace()).distinctBy { it.id }
+
     /** Scarica subito la località aperta e quella principale; le altre solo quando le si guarda (o dal lavoro in background). */
     fun refreshAll() {
-        val first = listOfNotNull(places.getOrNull(Nav.page), mainPlace()).distinctBy { it.id }
         staleIds.addAll(places.map { it.id })
-        first.forEach { refresh(it) }
+        activePlaces().forEach { refresh(it) }
     }
 
     /** All'apertura: solo la località mostrata e la principale (prima si aggiornavano tutte insieme e l'app si bloccava). */
-    fun refreshStartup() {
-        listOfNotNull(places.getOrNull(Nav.page), mainPlace()).distinctBy { it.id }.forEach { refreshIfOld(it) }
-    }
+    fun refreshStartup() = activePlaces().forEach { refreshIfOld(it) }
 
     /** Ricalcola le allerte (ad es. dopo aver cambiato le impostazioni) senza riscaricare le previsioni. */
-    fun refreshAlerts() = places.forEach { p ->
-        scope.launch {
-            try { alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings).also { WidgetStore.saveAlertLevel(app, p.id, it) } } catch (e: Exception) { }
-            updateWidgets()
-        }
+    fun refreshAlerts() = places.forEach { p -> scope.launch { loadAlerts(p) } }
+
+    private suspend fun loadAlerts(p: Place) {
+        try {
+            alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings).also { WidgetStore.saveAlertLevel(app, p.id, it) }
+        } catch (e: Exception) { AppLog.w("Allerte ${p.name}: ${e.message}") }
+        updateWidgets()
     }
 
     fun refresh(p: Place) {
@@ -193,12 +190,11 @@ object AppState {
                 loading[p.id] = false
             }
             fetchSlots.withPermit {
-            WeatherRepo.airQuality(p)?.let { air[p.id] = it; WidgetStore.saveAir(app, p.id, it.aqi) }
-            WeatherRepo.pollen(p).let { if (it != null) pollen[p.id] = it else pollen.remove(p.id) }
-            WeatherRepo.marine(p).let { if (it != null) marine[p.id] = it else marine.remove(p.id) }
+                WeatherRepo.airQuality(p)?.let { air[p.id] = it; WidgetStore.saveAir(app, p.id, it.aqi) }
+                WeatherRepo.pollen(p).let { if (it != null) pollen[p.id] = it else pollen.remove(p.id) }
+                WeatherRepo.marine(p).let { if (it != null) marine[p.id] = it else marine.remove(p.id) }
             }
-            try { alerts[p.id] = AlertsRepo.forPlace(p, f = forecasts[p.id], s = settings).also { WidgetStore.saveAlertLevel(app, p.id, it) } } catch (e: Exception) { AppLog.w("Allerte ${p.name}: ${e.message}") }
-            updateWidgets()
+            loadAlerts(p)
         }
     }
 

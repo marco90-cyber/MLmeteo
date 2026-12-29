@@ -1,15 +1,13 @@
 package com.marco.mlmeteo
 
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.io.IOException
 import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -31,17 +29,17 @@ object Wrf {
     private const val BASE = "https://meteohub.agenziaitaliameteo.it/nwp/WRF"
 
     // Griglia di uscita (Web Mercator)
-    const val NORTH = 49.5
-    const val SOUTH = 30.5
-    const val WEST = -1.0
-    const val EAST = 25.5
-    const val W = 900
-    val H: Int by lazy {
+    private const val NORTH = 49.5
+    private const val SOUTH = 30.5
+    private const val WEST = -1.0
+    private const val EAST = 25.5
+    private const val W = 900
+    private val H: Int by lazy {
         val dx = lonToX(EAST) - lonToX(WEST)
         val dy = latToY(SOUTH) - latToY(NORTH)
         (W * dy / dx).roundToInt()
     }
-    const val NODATA: Short = Short.MIN_VALUE
+    private const val NODATA: Short = Short.MIN_VALUE
 
     fun contains(lat: Double, lon: Double) = lat in 32.0..47.5 && lon in 2.0..22.0
 
@@ -53,8 +51,7 @@ object Wrf {
         val v: List<ShortArray>? = null,
     )
 
-    lateinit var cacheDir: File
-    private val hub = Meteohub(BASE, "WRF", "wrf", "w", 80) { cacheDir }
+    private val hub = Meteohub(BASE, "WRF", "wrf", "w", 80)
 
     // ------------------------------------------------------------------ GRIB2
 
@@ -144,82 +141,55 @@ object Wrf {
     val layers = listOf(MapLayer.RAIN, MapLayer.TEMP, MapLayer.WIND, MapLayer.GUST, MapLayer.CLOUD, MapLayer.VIS,
         MapLayer.PRESSURE, MapLayer.CAPE, MapLayer.T850)
 
-    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): Data = coroutineScope {
-        val vars = when (layer) {
-            MapLayer.RAIN -> listOf("tp")
-            MapLayer.TEMP -> listOf("2t")
-            MapLayer.WIND -> listOf("10u", "10v")
-            MapLayer.GUST -> listOf("gust")
-            MapLayer.CLOUD -> listOf("tcc")
-            MapLayer.VIS -> listOf("vis")
-            MapLayer.PRESSURE -> listOf("prmsl")
-            MapLayer.CAPE -> listOf("cape")
-            MapLayer.T850 -> listOf("t@850")
-            else -> throw IOException("Strato non disponibile con WRF")
-        }
-        val runList = withContext(Dispatchers.IO) { hub.runs() }
-        var lastError: Exception? = null
-        for (run in runList.take(2)) {
-            try {
-                val urls = withContext(Dispatchers.IO) { vars.map { hub.fileUrl(run, it) ?: throw IOException("File $it mancante") } }
-                val available = withContext(Dispatchers.IO) { urls.minOf { hub.messages(it).size } }
-                val rt = Meteohub.runTime(run)
-                val first = (java.time.Duration.between(rt, LocalDateTime.now()).toMinutes() / 60).toInt().coerceAtLeast(0)
-                if (available < first + 3) throw IOException("Corsa $run incompleta")
-                val last = (first + hours).coerceAtMost(available - 1)
-                val steps = (first..last).toList()
-                val accumulated = layer == MapLayer.RAIN
-                val need = (if (accumulated) listOf((first - 1).coerceAtLeast(0)) + steps else steps).distinct()
-                val total = need.size * urls.size
-                var done = 0
-                val raw = HashMap<String, ShortArray>()
-                val jobs = urls.flatMapIndexed { vi, url -> need.map { s -> Triple(vi, url, s) } }
-                for (chunk in jobs.chunked(3)) {
-                    chunk.map { (vi, url, s) ->
-                        async(Dispatchers.IO) {
-                            val bytes = hub.messageBytes(url, s) ?: throw IOException("Dato mancante")
-                            val dec = withContext(Dispatchers.Default) { decode(bytes) }
-                            val tf: (Float) -> Float = when (layer) {
-                                MapLayer.TEMP, MapLayer.T850 -> { x -> x - 273.15f }
-                                MapLayer.PRESSURE -> { x -> x / 100f }
-                                MapLayer.WIND, MapLayer.GUST -> { x -> x * 3.6f }
-                                MapLayer.VIS -> { x -> x / 1000f } // km
-                                else -> { x -> x }
-                            }
-                            val pr = withContext(Dispatchers.Default) { project(dec, tf) }
-                            synchronized(raw) { raw["$vi/$s"] = pr; done++ }
-                            progress(done, total)
-                        }
-                    }.awaitAll()
-                }
-                withContext(Dispatchers.IO) { hub.cleanCache(urls.toSet()) }
-                val times = steps.map { rt.plusHours(it.toLong()) }
-                fun f(vi: Int, s: Int) = raw["$vi/$s"]!!
-                val data = withContext(Dispatchers.Default) {
-                    when (layer) {
-                        MapLayer.RAIN -> Data(run, times, steps.map { s ->
-                            val a = f(0, s); val p = f(0, (s - 1).coerceAtLeast(0))
-                            ShortArray(a.size) { i ->
-                                if (a[i] == NODATA) NODATA else if (s == 0) 0.toShort() else (a[i] - p[i]).coerceAtLeast(0).toShort()
-                            }
-                        })
-                        MapLayer.WIND -> Data(run, times, emptyList(), steps.map { f(0, it) }, steps.map { f(1, it) })
-                        else -> Data(run, times, steps.map { f(0, it) })
-                    }
-                }
-                return@coroutineScope data
-            } catch (e: Exception) {
-                lastError = e
+    private fun spec(layer: MapLayer): Spec = when (layer) {
+        MapLayer.RAIN -> Spec(listOf("tp"), accumulated = true)
+        MapLayer.TEMP -> Spec(listOf("2t")) { it - 273.15f }
+        MapLayer.WIND -> Spec(listOf("10u", "10v")) { it * 3.6f }
+        MapLayer.GUST -> Spec(listOf("gust")) { it * 3.6f }
+        MapLayer.CLOUD -> Spec(listOf("tcc"))
+        MapLayer.VIS -> Spec(listOf("vis")) { it / 1000f }
+        MapLayer.PRESSURE -> Spec(listOf("prmsl")) { it / 100f }
+        MapLayer.CAPE -> Spec(listOf("cape"))
+        MapLayer.T850 -> Spec(listOf("t@850")) { it - 273.15f }
+        else -> throw IOException("Strato non disponibile con WRF")
+    }
+
+    suspend fun load(layer: MapLayer, hours: Int, progress: (Int, Int) -> Unit): Data {
+        val sp = spec(layer)
+        val now = ZonedDateTime.now(ZoneOffset.UTC)
+        val runs = withContext(Dispatchers.IO) { hub.runs() }.take(2)
+        return firstWorkingRun(runs, "WRF non disponibile") { run ->
+            val urls = withContext(Dispatchers.IO) { hub.fileUrls(run, sp.vars) }
+            val start = Meteohub.runTime(run)
+            val first = hoursSince(start, now)
+            val steps = hub.steps(run, urls.values, first, hours)
+            val need = if (sp.accumulated && first > 0) listOf(first - 1) + steps else steps
+            // si riproietta subito ogni campo: quello intero occupa troppa memoria
+            val fields = downloadSteps(sp.vars.size, need, progress, parallel = 3) { v, st ->
+                val bytes = hub.messageBytes(urls.getValue(sp.vars[v]), st) ?: throw IOException("Dato mancante")
+                withContext(Dispatchers.Default) { project(decode(bytes), sp.tf ?: { it }) }
+            }
+            withContext(Dispatchers.IO) { hub.cleanCache(urls.values.toSet()) }
+            val times = steps.map { start.plusHours(it.toLong()).withZoneSameInstant(ZoneId.systemDefault()).toLocalDateTime() }
+            fun all(v: Int) = steps.map { fields.getValue(v to it) }
+            when (layer) {
+                MapLayer.RAIN -> Data(run, times, withContext(Dispatchers.Default) { steps.map { hourlyRain(fields, it) } })
+                MapLayer.WIND -> Data(run, times, emptyList(), all(0), all(1))
+                else -> Data(run, times, all(0))
             }
         }
-        throw lastError ?: IOException("WRF non disponibile")
+    }
+
+    /** Pioggia caduta nell'ora [step]: differenza tra due valori cumulati. */
+    private fun hourlyRain(fields: Map<Pair<Int, Int>, ShortArray>, step: Int): ShortArray {
+        val a = fields.getValue(0 to step)
+        val p = fields.getValue(0 to (step - 1).coerceAtLeast(0))
+        return ShortArray(a.size) { i -> if (a[i] == NODATA) NODATA else (a[i] - p[i]).coerceAtLeast(0).toShort() }
     }
 
     // ------------------------------------------------------------------ disegno
 
-    fun count(d: Data) = d.times.size
-
-    fun render(d: Data, k: Int, layer: MapLayer): ImageBitmap? {
+    private fun render(d: Data, k: Int, layer: MapLayer): ImageBitmap? {
         val h = H
         val wind = layer == MapLayer.WIND
         val vals = if (wind) null else d.values.getOrNull(k) ?: return null
@@ -237,24 +207,29 @@ object Wrf {
         return Paint.bitmap(out, W, h, layer)
     }
 
-    /** Valore (mm/h, °C…) nel pixel della griglia più vicino a (lat, lon). */
-    fun sampleAt(vals: ShortArray, lat: Double, lon: Double): Float {
+    /** Pixel della griglia di uscita più vicino a (lat, lon); -1 se fuori. */
+    private fun pixelAt(lat: Double, lon: Double): Int {
         val i = ((lonToX(lon) - lonToX(WEST)) / (lonToX(EAST) - lonToX(WEST)) * W).toInt()
         val j = ((latToY(lat) - latToY(NORTH)) / (latToY(SOUTH) - latToY(NORTH)) * H).toInt()
-        if (i !in 0 until W || j !in 0 until H) return Float.NaN
-        val a = vals[j * W + i]
+        return if (i in 0 until W && j in 0 until H) j * W + i else -1
+    }
+
+    /** Valore (mm/h, °C…) nel punto; NaN se manca. */
+    fun sampleAt(vals: ShortArray, lat: Double, lon: Double): Float {
+        val a = vals.getOrElse(pixelAt(lat, lon)) { NODATA }
         return if (a == NODATA) Float.NaN else a / 10f
     }
 
-    /** Vento (u, v in km/h) nel pixel della griglia di uscita più vicino a (lat, lon). */
-    fun windAt(d: Data, k: Int, lat: Double, lon: Double): Pair<Float, Float>? {
-        val us = d.u?.getOrNull(k) ?: return null
-        val vs = d.v?.getOrNull(k) ?: return null
-        val i = ((lonToX(lon) - lonToX(WEST)) / (lonToX(EAST) - lonToX(WEST)) * W).toInt()
-        val j = ((latToY(lat) - latToY(NORTH)) / (latToY(SOUTH) - latToY(NORTH)) * H).toInt()
-        if (i !in 0 until W || j !in 0 until H) return null
-        val a = us[j * W + i]; val b = vs[j * W + i]
+    /** Vento (u, v in km/h) nel punto. */
+    private fun windAt(d: Data, k: Int, lat: Double, lon: Double): Pair<Float, Float>? {
+        val p = pixelAt(lat, lon)
+        val a = d.u?.getOrNull(k)?.getOrNull(p) ?: return null
+        val b = d.v?.getOrNull(k)?.getOrNull(p) ?: return null
         if (a == NODATA) return null
         return a / 10f to b / 10f
     }
+
+    fun toHiRes(d: Data, layer: MapLayer) = HiRes(d.run, d.times, NORTH, SOUTH, WEST, EAST,
+        render = { k, l -> render(d, k, l) },
+        wind = if (layer == MapLayer.WIND) { k, lat, lon -> windAt(d, k, lat, lon) } else null)
 }

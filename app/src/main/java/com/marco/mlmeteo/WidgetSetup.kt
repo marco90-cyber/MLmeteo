@@ -246,14 +246,13 @@ private fun ExtrasStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
         WidgetExtras.forEachIndexed { i, (key, label) ->
             if (i > 0) Divider()
             val on = key in cfg.extras
-            val full = false
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                    .clickable(enabled = !full) { set(cfg.copy(extras = if (on) cfg.extras - key else cfg.extras + key)) }
+                    .clickable { set(cfg.copy(extras = if (on) cfg.extras - key else cfg.extras + key)) }
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(label, color = if (full) c.inkDim else c.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                Text(label, color = c.ink, fontSize = 16.sp, modifier = Modifier.weight(1f))
                 Box(
                     Modifier.size(24.dp).clip(RoundedCornerShape(7.dp))
                         .background(if (on) c.accent else Color.Transparent)

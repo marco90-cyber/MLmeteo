@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Build
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -103,8 +104,8 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val s = Prefs.loadSettings(ctx)
         // posizione aggiornata anche ad app chiusa (serve il permesso "Consenti sempre")
         if (s.useGps && Locator.hasBackground(ctx)) try { Locator.update(ctx) } catch (e: Exception) { }
-        val places = (listOfNotNull(Prefs.loadGps(ctx).takeIf { s.useGps }) + Prefs.loadPlaces(ctx))
-        val main = places.firstOrNull { it.id == s.mainPlaceId } ?: places.firstOrNull()
+        val places = Prefs.loadAllPlaces(ctx, s)
+        val main = places.pickMain(s)
         if (main == null) {
             try { RadarWidgetData.prepare(ctx) } catch (e: Exception) { }
             Widgets.refreshDone(ctx); Widgets.updateAll(ctx); return Result.success()
@@ -143,8 +144,7 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         AppLog.init(ctx)
         AppLog.d("Notifica del giorno: $slot")
         try {
-            val places = (listOfNotNull(Prefs.loadGps(ctx).takeIf { s.useGps }) + Prefs.loadPlaces(ctx))
-            val main = places.firstOrNull { it.id == s.mainPlaceId } ?: places.firstOrNull()
+            val main = Prefs.loadAllPlaces(ctx, s).pickMain(s)
             if (main != null && Background.digestOn(s, slot)) {
                 val f = try { WeatherRepo.forecast(main, Sources.byId(s.sourceId), s.apiKeys).also { ForecastStore.save(ctx, main.id, it) } }
                     catch (e: Exception) { ForecastStore.load(ctx, main.id) }
@@ -167,7 +167,6 @@ object Notify {
     private const val ID_MORNING = 3
 
     fun createChannels(ctx: Context) {
-        if (Build.VERSION.SDK_INT < 26) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_ALERTS, "Allerte meteo", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_RAIN, "Pioggia in arrivo", NotificationManager.IMPORTANCE_DEFAULT))
@@ -204,11 +203,10 @@ object Notify {
         val sent = sp.getStringSet("alerts", emptySet())!!.toMutableSet()
         for (a in list.filter { it.level >= s.alertMinLevel && it.id !in sent }) {
             if (quiet(s) && a.level < 3) continue
-            val color = when (a.level) { 3 -> 0xFFE53935.toInt(); 2 -> 0xFFFB8C00.toInt(); else -> 0xFFFDD835.toInt() }
             val whenTxt = a.start?.let { "dal " + it.format(DateTimeFormatter.ofPattern("EEE d HH:mm", Locale.ITALY)) } ?: ""
             val n = NotificationCompat.Builder(ctx, CH_ALERTS)
                 .setSmallIcon(R.drawable.ic_notify)
-                .setColor(color)
+                .setColor(alertColor(a.level).toArgb())
                 .setContentTitle("${a.title} · ${p.name}")
                 .setContentText("${a.area} $whenTxt · ${a.source}")
                 .setStyle(NotificationCompat.BigTextStyle().bigText("${a.area} $whenTxt\n${a.detail}\nFonte: ${a.source}"))
@@ -227,8 +225,8 @@ object Notify {
         if (quiet(s)) return
         val sp = ctx.getSharedPreferences("mlmeteo_notif", Context.MODE_PRIVATE)
         if (System.currentTimeMillis() - sp.getLong("rainAt", 0) < 3 * 3600_000L) return
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=${String.format(Locale.US, "%.4f", p.lat)}" +
-            "&longitude=${String.format(Locale.US, "%.4f", p.lon)}&minutely_15=precipitation&forecast_minutely_15=8&timezone=auto"
+        val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord(p.lat)}" +
+            "&longitude=${coord(p.lon)}&minutely_15=precipitation&forecast_minutely_15=8&timezone=auto"
         val body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Net.get(url) }
         val m = JSONObject(body).getJSONObject("minutely_15")
         val times = m.getJSONArray("time")
@@ -315,8 +313,8 @@ object Notify {
             sb.append(".")
         }
         // pioggia: probabilità massima e millimetri totali
-        val prob = if (slot == "morning" || slot == "night") day.precipProb else hrs.mapNotNull { h -> h.precipProb.takeIf { it.ok() } }.maxOrNull() ?: Double.NaN
-        val mm = if (slot == "morning" || slot == "night") day.precipSum else hrs.sumOf { if (it.precip.ok()) it.precip else 0.0 }
+        val prob = if (slot == "morning" || slot == "night") day.precipProb else hrs.maxRainProb() ?: Double.NaN
+        val mm = if (slot == "morning" || slot == "night") day.precipSum else hrs.totalRain()
         if (prob.ok() || (mm.ok() && mm >= 0.1)) {
             sb.append(" Probabilità di precipitazioni ${if (prob.ok()) "${prob.roundToInt()}%" else "—"}")
             if (mm.ok() && mm >= 0.1) sb.append(", ${fmt.rain(mm).replace(" mm", "mm")}")
@@ -387,7 +385,6 @@ object Notify {
         return IconCompat.createWithBitmap(bmp)
     }
 }
-
 
 /** Posizione GPS letta in background (per widget e notifiche). */
 object Locator {

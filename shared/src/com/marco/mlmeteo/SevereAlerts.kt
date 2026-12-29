@@ -31,8 +31,8 @@ object SevereAlerts {
     }
 
     private fun windLevel(h: Hour): Int {
-        val g = if (h.gust.ok()) h.gust else 0.0
-        val w = if (h.wind.ok()) h.wind else 0.0
+        val g = h.gust.orZero()
+        val w = h.wind.orZero()
         val byGust = when { g >= 100 -> 3; g >= 75 -> 2; g >= 60 -> 1; else -> 0 }
         val byWind = when { w >= 75 -> 3; w >= 55 -> 2; w >= 40 -> 1; else -> 0 }
         return maxOf(byGust, byWind)
@@ -94,7 +94,7 @@ object SevereAlerts {
 
     private fun rain(p: Place, f: Forecast, s: Settings, hours: List<Hour>): List<Alert> {
         val fmt = Fmt(s)
-        fun mm(h: Hour) = if (h.precip.ok()) h.precip else 0.0
+        fun mm(h: Hour) = h.precip.orZero()
         // ore "bagnate" (≥ 4 mm/h), poi il livello dipende dall'intensità massima e dall'accumulo
         return events(hours) { mm(it) >= 4.0 }.mapNotNull { ev ->
             val total = ev.sumOf { mm(it) }

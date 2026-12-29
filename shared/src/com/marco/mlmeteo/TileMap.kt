@@ -27,7 +27,6 @@ import kotlinx.coroutines.withContext
 import java.util.Collections
 import kotlin.math.PI
 import kotlin.math.atan
-import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.log2
@@ -172,40 +171,30 @@ fun TileMap(
     }
 }
 
-/**
- * Mappa di base OpenStreetMap (gratis, con User-Agent dell'app).
- * In tema scuro i colori vengono invertiti e scuriti.
- */
-private val darkMapFilter = ColorFilter.colorMatrix(
-    ColorMatrix(
-        floatArrayOf(
-            -0.22f, -0.43f, -0.085f, 0f, 205f,
-            -0.22f, -0.43f, -0.085f, 0f, 207f,
-            -0.22f, -0.43f, -0.085f, 0f, 218f,
-            0f, 0f, 0f, 1f, 0f,
-        )
-    )
+/** Tema scuro: i colori della mappa vengono invertiti e scuriti (matrice 4x5, usata anche dal widget radar). */
+val DarkMapMatrix = floatArrayOf(
+    -0.22f, -0.43f, -0.085f, 0f, 205f,
+    -0.22f, -0.43f, -0.085f, 0f, 207f,
+    -0.22f, -0.43f, -0.085f, 0f, 218f,
+    0f, 0f, 0f, 1f, 0f,
+)
+
+private val PlainMapMatrix = floatArrayOf(
+    1f, 0f, 0f, 0f, 0f,
+    0f, 1f, 0f, 0f, 0f,
+    0f, 0f, 1f, 0f, 0f,
+    0f, 0f, 0f, 1f, 0f,
 )
 
 /** Filtro che abbassa la luminosità della mappa ([b] da 0,3 a 1). */
 private fun dimFilter(dark: Boolean, b: Float): ColorFilter? {
-    if (b >= 0.99f) return if (dark) darkMapFilter else null
-    val m = if (dark) floatArrayOf(
-        -0.22f * b, -0.43f * b, -0.085f * b, 0f, 205f * b,
-        -0.22f * b, -0.43f * b, -0.085f * b, 0f, 207f * b,
-        -0.22f * b, -0.43f * b, -0.085f * b, 0f, 218f * b,
-        0f, 0f, 0f, 1f, 0f,
-    ) else floatArrayOf(
-        b, 0f, 0f, 0f, 0f,
-        0f, b, 0f, 0f, 0f,
-        0f, 0f, b, 0f, 0f,
-        0f, 0f, 0f, 1f, 0f,
-    )
-    return ColorFilter.colorMatrix(ColorMatrix(m))
+    if (!dark && b >= 0.99f) return null
+    val m = if (dark) DarkMapMatrix else PlainMapMatrix
+    // l'ultima riga è la trasparenza: non cambia
+    return ColorFilter.colorMatrix(ColorMatrix(FloatArray(20) { if (it < 15) m[it] * b else m[it] }))
 }
 
+/** Mappa di base OpenStreetMap (gratis, con User-Agent dell'app). */
 fun baseLayer(dark: Boolean, brightness: Float = 1f) = TileLayer(19, zoomBoost = 1, colorFilter = dimFilter(dark, brightness.coerceIn(0.3f, 1f))) { z, x, y ->
     "https://tile.openstreetmap.org/$z/$x/$y.png"
 }
-
-fun exp2(x: Double) = exp(x * ln(2.0))
