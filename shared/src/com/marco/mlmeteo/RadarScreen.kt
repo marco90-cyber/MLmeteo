@@ -497,7 +497,7 @@ fun RadarScreen() {
                         Text(place?.name ?: "Radar", color = c.ink, fontSize = TextSize.m, fontWeight = FontWeight.Medium, maxLines = 1)
                         Text(
                             when {
-                                mode == RadarMode.DPC -> "Radar Protezione Civile + previsto 2 ore"
+                                mode == RadarMode.DPC -> "Radar Protezione Civile + previsto 60 min"
                                 model == "multi" -> "Media pesata di " + MultiMap.lastUsed.ifEmpty { listOf("4 modelli") }.joinToString(", ") +
                                     (if (MultiMap.lastMissing.isNotEmpty()) " (manca ${MultiMap.lastMissing.joinToString(", ")})" else "")
                                 model == "wrf" -> "Previsione WRF (1,5 km)"

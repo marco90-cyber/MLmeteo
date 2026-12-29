@@ -54,8 +54,6 @@ fun main(args: Array<String>) {
     // tutto in italiano, anche i testi di Java e Windows (date, menu, finestre di sistema)
     java.util.Locale.setDefault(java.util.Locale.ITALY)
     // già aperta (anche solo nell'area di notifica)? Mostro quella e chiudo questo avvio
-    // misura del radar previsto sul passato (solo per lo sviluppo)
-    if ("--prova-radar" in args) { kotlinx.coroutines.runBlocking { RadarCheck.run() }; return }
     if ("--selftest" !in args && !SingleInstance.claim { Desktop.showRequest++ }) return
     // una volta sola, prima della finestra (prima veniva ripetuto a ogni ridisegno e duplicava le località)
     AppState.init()
