@@ -14,6 +14,12 @@ object MultiCheck {
         return s / n.coerceAtLeast(1)
     }
 
+    private fun csi(f: FloatArray, o: FloatArray): Double {
+        var hit = 0; var any = 0
+        for (i in f.indices) { val a = f[i] >= 0.5f; val b = o[i] >= 0.5f; if (a && b) hit++; if (a || b) any++ }
+        return hit.toDouble() / any.coerceAtLeast(1)
+    }
+
     suspend fun run(): String {
         val all = MultiMap.gather(listOf("icon2i", "wrf", "icond2", "ecmwf", "iconeu")) { _, _ -> }
         val t = LocalDateTime.now().truncatedTo(ChronoUnit.HOURS).plusHours(2)
@@ -27,16 +33,16 @@ object MultiCheck {
         val calc = RainBlend(MultiMap.grid.ni, MultiMap.grid.nj)
         for (id in listOf("icon2i", "iconeu")) {
             val m = all.firstOrNull { it.id == id } ?: continue
-            var fade = 0.0; var move = 0.0; var n = 0
+            var fade = 0.0; var move = 0.0; var fadeHit = 0.0; var moveHit = 0.0; var n = 0
             for (h in 0L..3L) {
                 val a = MultiMap.field(m, t.plusHours(h - 1)) ?: continue
                 val o = MultiMap.field(m, t.plusHours(h)) ?: continue
                 val b = MultiMap.field(m, t.plusHours(h + 1)) ?: continue
-                fade += error(FloatArray(a.size) { (a[it] + b[it]) / 2 }, o)
-                move += error(calc.between(a, b, calc.motion(a, b), 0.5f), o)
+                val x = FloatArray(a.size) { (a[it] + b[it]) / 2 }; val y = calc.between(a, b, calc.motion(a, b), 0.5f)
+                fade += error(x, o); move += error(y, o); fadeHit += csi(x, o); moveHit += csi(y, o)
                 n++
             }
-            out.append(" | ora nascosta $id: dissolvenza %.3f movimento %.3f".format(fade / n.coerceAtLeast(1), move / n.coerceAtLeast(1)))
+            out.append(" | ora nascosta $id: errore %.3f -> %.3f, centrata %.3f -> %.3f".format(fade / n.coerceAtLeast(1), move / n.coerceAtLeast(1), fadeHit / n.coerceAtLeast(1), moveHit / n.coerceAtLeast(1)))
         }
         val t0 = System.nanoTime()
         val hd = MultiMap.load { _, _ -> }

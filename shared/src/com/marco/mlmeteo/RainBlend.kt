@@ -41,10 +41,12 @@ class RainBlend(private val w: Int, private val h: Int) {
         if (n == 0 || pool[0] >= n - 0.5) return null // zona asciutta
         val out = FloatArray(BINS + 1)
         var below = 0.0 // punti della media sotto questo valore
+        // mai oltre il valore più alto previsto da un modello in questa zona
+        val top = pool.indexOfLast { it > 0 }
         var j = 0; var acc = pool[0]
         for (b in 0 until BINS) {
             // il valore dei modelli che ha sotto di sé la stessa quantità di punti
-            while (j < BINS - 1 && acc < below) { j++; acc += pool[j] }
+            while (j < top && acc < below - 1e-6) { j++; acc += pool[j] }
             out[b] = if (j == 0) 0f else j + (1 - (acc - below) / pool[j].coerceAtLeast(1e-9)).coerceIn(0.0, 1.0).toFloat()
             below += m[b]
         }
@@ -134,12 +136,24 @@ class RainBlend(private val w: Int, private val h: Int) {
             sure[k] = wet * (1 - best / still.coerceAtLeast(1e-3f)).coerceIn(0.05f, 1f)
         }
         if (sure.all { it == 0f }) return null
+        // rovesci isolati possono ingannare la ricerca: via i movimenti troppo diversi da quelli delle zone vicine
+        val keep = FloatArray(sure.size) { k ->
+            if (sure[k] == 0f) return@FloatArray 0f
+            val near = sure.indices.filter { sure[it] > 0f && abs(it % nx - k % nx) <= 4 && abs(it / nx - k / nx) <= 4 }
+            fun median(v: FloatArray): Float {
+                val half = near.sumOf { sure[it].toDouble() } / 2
+                var acc = 0.0
+                for (q in near.sortedBy { v[it] }) { acc += sure[q]; if (acc >= half) return v[q] }
+                return 0f
+            }
+            if (abs(vx[k] - median(vx)) + abs(vy[k] - median(vy)) > 6f) sure[k] * 0.01f else sure[k]
+        }
         // ogni zona sente quelle vicine: movimento continuo, e le zone asciutte seguono le altre
         val dx = FloatArray(nx * ny); val dy = FloatArray(nx * ny)
         for (j in 0 until ny) for (i in 0 until nx) {
             var s = BLOCK * BLOCK * 0.02f; var sx = 0f; var sy = 0f
             for (jj in 0 until ny) for (ii in 0 until nx) {
-                val q = sure[jj * nx + ii]
+                val q = keep[jj * nx + ii]
                 if (q == 0f) continue
                 val g = q * exp(-((ii - i) * (ii - i) + (jj - j) * (jj - j)) / 2f)
                 s += g; sx += g * vx[jj * nx + ii]; sy += g * vy[jj * nx + ii]
