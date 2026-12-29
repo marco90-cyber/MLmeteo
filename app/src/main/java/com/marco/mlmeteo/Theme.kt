@@ -20,15 +20,8 @@ fun themeAccent(s: Settings, dark: Boolean): Color {
 }
 
 @Composable
-fun MLTheme(s: Settings, tint: Color?, weather: Current? = null, content: @Composable () -> Unit) {
-    val dark = isDarkMode(s)
-    val accent = themeAccent(s, true)
-    val c0 = buildColors(dark, s.mode == "amoled", accent, if (s.weatherTint) tint else null)
-    val styled = styleColors(s.uiStyle, c0)
-    // colori dal meteo: di notte diventano scuri (tranne se è stato scelto il tema chiaro)
-    val c = if (s.weatherColors && weather != null) {
-        weatherColors(weather.code, weather.isDay, dark || (!weather.isDay && s.mode != "light"), s.mode == "amoled")
-    } else styled
+fun MLTheme(s: Settings, weather: Current?, content: @Composable () -> Unit) {
+    val c = themeColors(s, isDarkMode(s), themeAccent(s, true), weather)
     val st = uiStyleOf(s.uiStyle, c)
     val switchStyle = com.marco.mltheme.MLThemeSettings.get(LocalContext.current).switchStyle
     CompositionLocalProvider(LocalAppColors provides c, LocalUiStyle provides st, com.marco.mltheme.LocalSwitchStyle provides switchStyle) {

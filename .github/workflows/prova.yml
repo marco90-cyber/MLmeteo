@@ -1,0 +1,81 @@
+name: Prova (senza pubblicare)
+
+# Compila Android e Windows, lancia l'autoverifica e salva le schermate: nessuna release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Compila (release, firma di prova)
+        run: gradle assembleRelease --no-daemon --console=plain
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Prepara WiX (da NuGet, GitHub a volte risponde 504)
+        shell: bash
+        run: |
+          mkdir -p build/wix311
+          for i in 1 2 3; do
+            curl -sSL --fail -o wix.nupkg https://www.nuget.org/api/v2/package/wix/3.11.2 && break
+            sleep 15
+          done
+          if [ -f wix.nupkg ]; then
+            mkdir -p wixpkg && unzip -q -o wix.nupkg -d wixpkg && cp -r wixpkg/tools/* build/wix311/
+          fi
+          ls build/wix311 | head -5
+
+      - name: Compila l'app per Windows (versione portatile)
+        shell: bash
+        run: |
+          set +e
+          gradle :desktop:createDistributable -x downloadWix -x unzipWix --no-daemon --console=plain --stacktrace > build.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            grep -E '^e: ' build.log | sed 's#file:///[^ ]*/desktop/#desktop/#; s#file:///[^ ]*/shared/#shared/#' | head -12 | while IFS= read -r l; do echo "::error::$l"; done
+            echo "::error::$(grep -A10 'What went wrong' build.log | head -14 | tr '\n' '|')"
+          fi
+          exit $code
+
+      - name: Controllo automatico (cerca e aggiunge località, controlla memoria e ridisegni)
+        shell: bash
+        run: |
+          timeout 480 gradle :desktop:run --args="--selftest" --no-daemon --console=plain > selftest.log 2>&1 || true
+          grep SELFTEST selftest.log | sort -u | head -60
+          MAXN=$(grep -o 'n=[0-9]*' selftest.log | cut -d= -f2 | sort -n | tail -1)
+          echo "Località massime durante il test: $MAXN"
+          if [ -z "$MAXN" ] || [ "$MAXN" -gt 3 ]; then echo "::error::Controllo automatico fallito (località: $MAXN)"; exit 1; fi
+          if grep -E "SELFTEST (radar|schermate)" selftest.log | grep -q "ERRORE"; then echo "::error::Controllo automatico del radar fallito"; exit 1; fi
+
+      - name: Salva le schermate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schermate
+          path: |
+            desktop/schermate/*.png
+            selftest.log

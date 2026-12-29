@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -120,10 +121,12 @@ fun SkyView(f: Forecast, fmt: Fmt) {
     val h = hours[selected]
     var playing by remember { mutableStateOf(false) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var target by remember(f) { mutableIntStateOf(start) }
     fun goTo(i: Int) {
         playing = false
         job?.cancel()
-        job = scope.launch { pos.animateTo(i.coerceIn(0, hours.lastIndex).toFloat(), spring(stiffness = 120f)) }
+        target = i.coerceIn(0, hours.lastIndex)
+        job = scope.launch { pos.animateTo(target.toFloat(), spring(stiffness = 120f)); job = null }
     }
     // "play": il tempo scorre da solo, due ore al secondo
     LaunchedEffect(playing, f) {
@@ -179,6 +182,8 @@ fun SkyView(f: Forecast, fmt: Fmt) {
                             goTo((pos.value - v / cellPx * 0.22f).roundToInt())
                         },
                     )
+                    // rotellina del mouse (solo su Windows): un'ora per scatto
+                    .wheelZoom { steps -> goTo((job?.let { target } ?: selected) + if (steps > 0) 1 else -1) }
                     .pointerInput(f) {
                         detectTapGestures { o -> goTo((pos.value + (o.x - size.width / 2f) / cellPx).roundToInt()) }
                     },

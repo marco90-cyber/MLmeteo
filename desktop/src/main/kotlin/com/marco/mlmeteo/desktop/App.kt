@@ -1,5 +1,7 @@
 package com.marco.mlmeteo.desktop
 
+import androidx.compose.material.icons.outlined.Schedule
+import com.marco.mlmeteo.*
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -46,14 +48,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.marco.mlmeteo.AppState
-import com.marco.mlmeteo.LocalAppColors
-import com.marco.mlmeteo.LocalUiStyle
 
 enum class Page(val title: String, val icon: ImageVector) {
     METEO("Meteo", Icons.Outlined.Cloud),
     PLACES("Località", Icons.Outlined.LocationOn),
     RADAR("Radar", Icons.Outlined.Radar),
+    HOURLY("Ora per ora", Icons.Outlined.Schedule),
     ALERTS("Allerte", Icons.Outlined.WarningAmber),
     SETTINGS("Impostazioni", Icons.Outlined.Settings),
 }
@@ -89,6 +89,7 @@ fun App() {
                         Page.METEO -> MeteoPage(w, onMenu = if (narrow) ({ overlay = true }) else null)
                         Page.PLACES -> PlacesPage()
                         Page.RADAR -> RadarPage()
+                        Page.HOURLY -> HourlyPage()
                         Page.ALERTS -> AlertsPage()
                         Page.SETTINGS -> SettingsPage()
                     }
@@ -112,7 +113,7 @@ private fun NavPane(expanded: Boolean, onToggle: () -> Unit) {
         NavItem(Icons.Outlined.Menu, "", false, expanded, onClick = onToggle)
         Spacer(Modifier.height(4.dp))
         Page.entries.filter { it != Page.SETTINGS }.forEach { p ->
-            NavItem(p.icon, p.title, Nav.page == p, expanded, badge = p == Page.ALERTS && AppState.alerts.values.any { l -> l.isNotEmpty() }) { Nav.page = p }
+            NavItem(p.icon, p.title, Nav.page == p, expanded, badge = p == Page.ALERTS && AppState.alerts.values.any { l -> l.isNotEmpty() }) { if (p == Page.HOURLY) AppState.selected()?.let { openHourly(it) } else Nav.page = p }
         }
         Spacer(Modifier.weight(1f))
         NavItem(Page.SETTINGS.icon, Page.SETTINGS.title, Nav.page == Page.SETTINGS, expanded) { Nav.page = Page.SETTINGS }

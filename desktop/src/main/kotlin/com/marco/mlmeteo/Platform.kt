@@ -32,6 +32,8 @@ fun decodeImage(bytes: ByteArray): ImageBitmap? = try { Image.makeFromEncoded(by
 
 fun radarBack() { com.marco.mlmeteo.desktop.Nav.page = com.marco.mlmeteo.desktop.Page.METEO }
 
+fun showHourly() { com.marco.mlmeteo.desktop.Nav.page = com.marco.mlmeteo.desktop.Page.HOURLY }
+
 fun currentPlace(): Place? = AppState.selected()
 
 /** Zoom della mappa con la rotellina del mouse. */

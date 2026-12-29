@@ -10,9 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Lock
@@ -70,11 +67,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -234,7 +229,7 @@ private fun PlacePage(place: Place) {
         ) {
             Spacer(Modifier.height(2.dp))
             if (HomeEdit.editing) EditBar()
-            if (FakeWeather.isFake(place)) FakePanel(place)
+            if (FakeWeather.isFake(place)) FakePanel { Prefs.saveFake(AppState.app); AppState.refresh(place) }
             val items = s.orderedItems().filter { s.visible(it) }
                 .filter { it != HomeItem.POLLEN || HomeEdit.editing || AppState.pollen[place.id] != null }
                 .filter { it != HomeItem.SEA || HomeEdit.editing || AppState.marine[place.id] != null }
@@ -247,12 +242,12 @@ private fun PlacePage(place: Place) {
                     HomeItem.ALERTS -> AlertsBanner(place)
                     HomeItem.MAIN -> MainCard(place, f, fmt, err)
                     HomeItem.DAYPARTS -> DayPartsCard(f, fmt)
-                    HomeItem.TIMELINE -> TimelineCard(place, f, fmt)
+                    HomeItem.TIMELINE -> TimelineCard(place, f, fmt, interactive = !HomeEdit.editing)
                     HomeItem.TREND -> TrendCard(f)
                     HomeItem.SOURCE -> SourceLine(f)
                     HomeItem.HOURS -> HoursCard(place, f, fmt)
-                    HomeItem.GRAPH -> GraphCard(f, fmt)
-                    HomeItem.RAINCHART -> RainChartCard(f, fmt)
+                    HomeItem.GRAPH -> GraphCard(f, fmt, interactive = !HomeEdit.editing)
+                    HomeItem.RAINCHART -> RainChartCard(f, fmt, interactive = !HomeEdit.editing)
                     HomeItem.RADAR -> RadarPreviewCard(place)
                     HomeItem.SUN -> SunCard(f, fmt)
                     else -> SmallCard(item, place, f, fmt)
@@ -275,33 +270,6 @@ private fun PlacePage(place: Place) {
             }
             Spacer(Modifier.height(16.dp))
         }
-    }
-}
-
-// ------------------------------------------------------------------ Meteolandia
-
-/** Selettore della località di prova: fissa una condizione (e giorno o notte) per tutta l'app. */
-@Composable
-private fun FakePanel(place: Place) {
-    val c = LocalAppColors.current
-    fun apply() { Prefs.saveFake(AppState.app); AppState.refresh(place) }
-    @Composable
-    fun Chips(options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            options.forEach { (id, label) ->
-                val sel = id == selected
-                Text(
-                    label, color = if (sel) c.onAccentContainer else c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (sel) c.accentContainer else c.card2)
-                        .clickable { onPick(id) }.padding(horizontal = 14.dp, vertical = 8.dp),
-                )
-            }
-        }
-    }
-    Column(Modifier.fillMaxWidth().uiCard().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("PROVA · scegli il meteo", color = c.ink, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 16.dp))
-        Chips(listOf("auto" to "Sequenza") + FakeWeather.scenarios.map { it.id to it.label }, FakeWeather.scenario) { FakeWeather.scenario = it; apply() }
-        Chips(listOf("auto" to "Ora vera", "day" to "Giorno", "night" to "Notte"), FakeWeather.moment) { FakeWeather.moment = it; apply() }
     }
 }
 
@@ -460,11 +428,6 @@ private fun SourceLine(f: Forecast) {
     )
 }
 
-@Composable
-private fun CardTitle(text: String) {
-    Text(text, color = LocalAppColors.current.ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-}
-
 /**
  * Orologio per le icone animate delle ore e dei giorni (secondi). 0 se le animazioni sono spente.
  * Corre sul tempo dei fotogrammi, quindi gira in loop anche se il telefono ha ridotto o tolto le animazioni di sistema.
@@ -479,33 +442,6 @@ private fun iconClock(): Float {
         while (true) withFrameNanos { t = (it - t0) / 1e9f }
     }
     return if (on) t else 0f
-}
-
-/** Pillola di Temperatura: icona del meteo, gradi e percepita. */
-@Composable
-private fun TempPill(label: String, h: Hour, temp: Double, feels: Double, first: Boolean, t: Float, fmt: Fmt) {
-    HourPill(
-        label, fmt.temp(temp), if (feels.ok()) fmt.temp(feels) else " ", if (feels.ok()) "percepita" else " ", first,
-        code = h.code, isDay = h.isDay,
-    ) { HourIcon(h, t) }
-}
-
-/** Pillola della pioggia: icona del meteo, probabilità e millimetri. */
-@Composable
-private fun RainPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
-    HourPill(
-        label, if (h.precipProb.ok()) "${h.precipProb.roundToInt()}%" else "—",
-        fmt.rain(h.precip.orZero()), " ", first,
-        code = h.code, isDay = h.isDay,
-    ) { HourIcon(h, t) }
-}
-
-@Composable
-private fun HourIcon(h: Hour, t: Float) {
-    val on = AppState.settings.animations != "off"
-    val (bg, ink) = dayColors(h.code, LocalAppColors.current.dark, h.isDay)
-    WeatherIcon(h.code, h.isDay, 28.dp, phase = if (on) t / fxPeriod(skyOf(h.code)) else 0f, amp = if (on) 1f else 0f,
-        accent = pillAccent(ink), onLight = isLightPill(bg))
 }
 
 @Composable
@@ -540,25 +476,14 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
             }
         }
         // riepilogo che cambia con la scheda (la riga c'è sempre, così il pannello non cambia altezza)
-        val head = when (tab) {
-            "wind" -> hrs.mapNotNull { h -> h.gust.takeIf { it.ok() } ?: h.wind.takeIf { it.ok() } }.maxOrNull()?.let { "Raffica max ${fmt.wind(it)}" }
-            "rain" -> "Totale ${fmt.rain(hrs.totalRain())}"
-            else -> hrs.map { it.temp }.filter { it.ok() }.takeIf { it.isNotEmpty() }?.let { "Min ${fmt.temp(it.min())} · Max ${fmt.temp(it.max())}" }
-        } ?: " "
-        Text(head, color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
+        Text(hoursSummary(tab, hrs, fmt), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(start = 18.dp, bottom = 10.dp))
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
         ) {
             itemsIndexed(hrs) { i, h ->
-                val first = i == 0
-                val label = if (first) "Ora" else fmt.hourLabel(h.time)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    when (tab) {
-                        "wind" -> WindPill(label, h, first, t + i, fmt)
-                        "rain" -> RainPill(label, h, first, t, fmt)
-                        else -> TempPill(label, h, if (first) f.current.temp else h.temp, if (first) f.current.feels else h.feels, first, t, fmt)
-                    }
+                    HourCell(tab, h, i, f, t, fmt)
                     // alba e tramonto in tutte le schede: le ore restano allineate
                     sunEventsIn(f.days, h.time).forEach { SunPill(it, fmt) }
                 }
@@ -567,94 +492,6 @@ private fun HoursCard(place: Place, f: Forecast, fmt: Fmt) {
         // i prossimi giorni, nello stesso riquadro
         Box(Modifier.padding(start = 18.dp, top = 18.dp, bottom = 12.dp)) { CardTitle("Prossimi giorni") }
         DaysCard(place, f, fmt, AppState.settings.daysCount)
-    }
-}
-
-/** Pillola del vento: freccia della direzione (verso dove soffia), velocità, direzione e raffiche. */
-@Composable
-private fun WindPill(label: String, h: Hour, first: Boolean, t: Float, fmt: Fmt) {
-    HourPill(
-        label, if (h.wind.ok()) fmt.windParts(h.wind).first else "—",
-        if (h.windDir.ok()) "da ${windDirText(h.windDir)}" else " ",
-        if (h.gust.ok()) "raff. ${fmt.windParts(h.gust).first}" else " ", first,
-        code = h.code, isDay = h.isDay,
-    ) {
-        if (h.windDir.ok()) WindArrow(Modifier.size(22.dp), h.windDir, t)
-    }
-}
-
-@Composable
-private fun GraphCard(f: Forecast, fmt: Fmt) {
-    val c = LocalAppColors.current
-    val hours = f.hours.take(25)
-    if (hours.size < 2) return
-    val temps = hours.map { fmt.tempValue(it.temp) }
-    val lo = temps.filter { it.ok() }.minOrNull() ?: 0.0
-    val hi = temps.filter { it.ok() }.maxOrNull() ?: 1.0
-    // ora toccata o trascinata (resta fino al prossimo tocco)
-    var sel by remember(f.fetchedAt) { mutableStateOf<Int?>(null) }
-    val touch = if (HomeEdit.editing) Modifier else Modifier.pointerInput(temps.size) {
-        fun idx(x: Float) = (x / size.width * (temps.size - 1)).roundToInt().coerceIn(0, temps.size - 1)
-        detectHorizontalDragGestures(onDragStart = { o -> sel = idx(o.x) }) { change, _ ->
-            change.consume(); sel = idx(change.position.x)
-        }
-    }
-    CardBox {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { CardTitle("Temperatura nelle prossime 24 ore") }
-            val i = sel
-            if (i != null) Text("${if (i == 0) "Ora" else fmt.hourLabel(hours[i].time)} · ${fmt.temp(hours[i].temp)}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            else Text("scorri per i valori", color = c.inkDim, fontSize = 12.sp)
-        }
-        Spacer(Modifier.height(12.dp))
-        Row {
-            Column(Modifier.height(100.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text("${hi.roundToInt()}°", color = c.inkDim, fontSize = 12.sp)
-                Text("${lo.roundToInt()}°", color = c.inkDim, fontSize = 12.sp)
-            }
-            Gap(8)
-            Canvas(Modifier.weight(1f).height(100.dp).then(touch)) {
-                val range = (hi - lo).coerceAtLeast(1.0)
-                val dx = size.width / (temps.size - 1)
-                // punti della curva (un valore mancante ripete l'ultimo valido)
-                var last = (lo + hi) / 2
-                val pts = temps.mapIndexed { i, t ->
-                    if (t.ok()) last = t
-                    Offset(i * dx, (size.height - 8.dp.toPx()) * (1 - ((last - lo) / range)).toFloat() + 4.dp.toPx())
-                }
-                val line = Path().apply {
-                    moveTo(pts[0].x, pts[0].y)
-                    for (i in 1 until pts.size) {
-                        val a = pts[i - 1]; val b = pts[i]
-                        val mx = (a.x + b.x) / 2
-                        cubicTo(mx, a.y, mx, b.y, b.x, b.y)
-                    }
-                }
-                val area = Path().apply {
-                    addPath(line)
-                    lineTo(pts.last().x, size.height); lineTo(pts[0].x, size.height); close()
-                }
-                drawLine(c.outline, Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 1.dp.toPx())
-                drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(c.accent.copy(alpha = 0.30f), Color.Transparent)))
-                drawPath(line, c.accent, style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
-                // adesso
-                drawCircle(c.accent.copy(alpha = 0.3f), 8.dp.toPx(), pts[0])
-                drawCircle(c.accent, 4.dp.toPx(), pts[0])
-                sel?.let { i ->
-                    val p = pts[i]
-                    drawLine(c.ink.copy(alpha = 0.4f), Offset(p.x, 0f), Offset(p.x, size.height), 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
-                    drawCircle(c.accent, 7.dp.toPx(), p)
-                    drawCircle(Color.White, 3.dp.toPx(), p)
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 30.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(0, 6, 12, 18, 24).forEach { idx ->
-                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = 12.sp)
-            }
-        }
     }
 }
 
@@ -679,26 +516,6 @@ private fun RadarPreviewCard(place: Place) {
 }
 
 // ------------------------------------------------------------------ card piccole
-
-/** Colore di ogni card piccola, riconosciuta dal titolo. */
-private fun metricColor(title: String): Color = when {
-    title.startsWith("Umid") -> Color(0xFF29A9E0)
-    title.startsWith("Vento") -> Color(0xFF2FB59A)
-    title.startsWith("Pioggia") -> Color(0xFF3D7BE0)
-    title.contains("UV") -> Color(0xFFFF9D2E)
-    title.startsWith("Pression") -> Color(0xFF9B6FD6)
-    title.startsWith("Visib") -> Color(0xFF8294B8)
-    title.contains("aria") -> Color(0xFF55B867)
-    title.startsWith("Luna") -> Color(0xFF6672D8)
-    title.startsWith("Pollin") -> Color(0xFFA8B83C)
-    title.startsWith("Mare") -> Color(0xFF1596B8)
-    else -> Color(0xFF6F7FA8)
-}
-
-/** Sfumatura leggera dall'alto, sopra il colore della scheda. */
-private fun tintBrush(color: Color, dark: Boolean) = androidx.compose.ui.graphics.Brush.verticalGradient(
-    listOf(color.copy(alpha = if (dark) 0.34f else 0.28f), color.copy(alpha = 0.06f)),
-)
 
 @Composable
 private fun Small(title: String, content: @Composable () -> Unit) {
@@ -1137,114 +954,5 @@ private fun alertWhen(a: Alert): String {
         d == null || !d.isAfter(today) -> "oggi" + (a.end?.let { " fino alle " + it.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) } ?: "")
         d == today.plusDays(1) -> "domani"
         else -> a.start?.format(f) ?: ""
-    }
-}
-
-@Composable
-private fun RainChartCard(f: Forecast, fmt: Fmt) {
-    val c = LocalAppColors.current
-    val hours = f.hours.take(24)
-    if (hours.size < 2) return
-    val maxMm = hours.rainScale()
-    val total = hours.totalRain()
-    val hasProb = hours.any { it.precipProb.ok() }
-    val maxProb = hours.maxRainProb()
-    val probCol = Color(0xFF64B5F6)
-    val mmCol = Color(0xFF1E88E5)
-    var sel by remember(f.fetchedAt) { mutableStateOf<Int?>(null) }
-    val touch = if (HomeEdit.editing) Modifier else Modifier.pointerInput(hours.size) {
-        fun idx(x: Float) = (x / size.width * hours.size).toInt().coerceIn(0, hours.size - 1)
-        detectHorizontalDragGestures(onDragStart = { o -> sel = idx(o.x) }) { change, _ ->
-            change.consume(); sel = idx(change.position.x)
-        }
-    }
-    CardBox {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { CardTitle("Pioggia nelle prossime 24 ore") }
-            val i = sel
-            if (i != null) {
-                val h = hours[i]
-                Text("${if (i == 0) "Ora" else fmt.hourLabel(h.time)} · ${fmt.rain(h.precip.orZero())}", color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                if (h.precipProb.ok()) {
-                    Text(" · ", color = c.inkDim, fontSize = 14.sp)
-                    Text("${h.precipProb.roundToInt()}%", color = probCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Text(fmt.rain(total), color = c.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                if (maxProb != null) {
-                    Text(" · ", color = c.inkDim, fontSize = 14.sp)
-                    Text("${maxProb.roundToInt()}%", color = probCol, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row {
-            // scala dei mm a sinistra
-            Column(Modifier.height(110.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt.rain(maxMm), color = mmCol, fontSize = 11.sp)
-                Text(fmt.rain(maxMm / 2), color = mmCol, fontSize = 11.sp)
-                Text("0", color = mmCol, fontSize = 11.sp)
-            }
-            Gap(6)
-            Canvas(Modifier.weight(1f).height(110.dp).then(touch)) {
-                val n = hours.size
-                val slot = size.width / n
-                val bw = slot * 0.55f
-                sel?.let { i -> drawRect(c.ink.copy(alpha = 0.08f), Offset(i * slot, 0f), Size(slot, size.height)) }
-                // righe guida 0 / 50 / 100
-                for (f in listOf(0f, 0.5f, 1f)) {
-                    drawLine(c.outline.copy(alpha = if (f == 1f) 1f else 0.5f), Offset(0f, size.height * f), Offset(size.width, size.height * f), 1.dp.toPx())
-                }
-                // probabilità: area azzurra piena
-                if (hasProb) {
-                    val line = Path(); val area = Path()
-                    hours.forEachIndexed { i, h ->
-                        val pr = h.precipProb.orZero()
-                        val x = i * slot + slot / 2
-                        val y = (size.height * (1 - pr / 100.0)).toFloat()
-                        if (i == 0) { line.moveTo(x, y); area.moveTo(x, size.height); area.lineTo(x, y) } else { line.lineTo(x, y); area.lineTo(x, y) }
-                        if (i == n - 1) { area.lineTo(x, size.height); area.close() }
-                    }
-                    drawPath(area, probCol.copy(alpha = 0.35f))
-                    drawPath(line, probCol, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-                }
-                // millimetri: barre
-                hours.forEachIndexed { i, h ->
-                    val v = h.precip.orZero()
-                    if (v > 0.0) {
-                        val bh = (v / maxMm * size.height).toFloat().coerceAtLeast(2.dp.toPx())
-                        drawRoundRect(
-                            mmCol, topLeft = Offset(i * slot + (slot - bw) / 2, size.height - bh),
-                            size = Size(bw, bh), cornerRadius = androidx.compose.ui.geometry.CornerRadius(3.dp.toPx()),
-                        )
-                    }
-                }
-            }
-            if (hasProb) {
-                Gap(6)
-                // scala della probabilità a destra
-                Column(Modifier.height(110.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.End) {
-                    Text("100%", color = probCol, fontSize = 11.sp)
-                    Text("50%", color = probCol, fontSize = 11.sp)
-                    Text("0%", color = probCol, fontSize = 11.sp)
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth().padding(start = 34.dp, end = if (hasProb) 34.dp else 0.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(0, 6, 12, 18, 23).forEach { idx ->
-                Text(if (idx == 0) "Ora" else hours.getOrNull(idx)?.let { fmt.hourLabel(it.time) } ?: "", color = c.inkDim, fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(mmCol))
-            Gap(6); Text("Millimetri", color = c.inkDim, fontSize = 11.sp)
-            if (hasProb) {
-                Gap(14)
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(probCol.copy(alpha = 0.6f)))
-                Gap(6); Text("Probabilità", color = c.inkDim, fontSize = 11.sp)
-            }
-        }
     }
 }

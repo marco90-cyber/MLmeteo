@@ -139,8 +139,7 @@ fun isDarkMode(s: Settings): Boolean = if (s.uiStyle == "glass") true else when 
 }
 
 /** Sfumatura legata al meteo: calda col sole, fredda con pioggia/neve. */
-fun weatherTintFor(code: Int?, isDay: Boolean): Color? = when (code?.let { skyOf(it) }) {
-    null -> null
+private fun weatherTintFor(code: Int, isDay: Boolean): Color = when (skyOf(code)) {
     Sky.CLEAR, Sky.PARTLY -> if (isDay) Color(0xFFFFB74D) else Color(0xFF5C6BC0)
     Sky.RAIN, Sky.DRIZZLE, Sky.STORM -> Color(0xFF4FC3F7)
     Sky.SNOW -> Color(0xFFE1F5FE)
@@ -176,4 +175,15 @@ fun weatherColors(code: Int, isDay: Boolean, dark: Boolean, amoled: Boolean): Ap
             onAccentContainer = Color(0xFF17172A),
         )
     }
+}
+
+/**
+ * Colori dell'app: seguono il meteo se è acceso "Colori dal meteo", altrimenti lo stile scelto.
+ * Col meteo, di notte diventano scuri (tranne se è stato scelto il tema chiaro).
+ */
+fun themeColors(s: Settings, dark: Boolean, accent: Color, weather: Current?): AppColors {
+    val amoled = s.mode == "amoled"
+    if (s.weatherColors && weather != null) return weatherColors(weather.code, weather.isDay, dark || (!weather.isDay && s.mode != "light"), amoled)
+    val tint = if (s.weatherTint && weather != null) weatherTintFor(weather.code, weather.isDay) else null
+    return styleColors(s.uiStyle, buildColors(dark, amoled, accent, tint))
 }

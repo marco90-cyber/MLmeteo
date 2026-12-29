@@ -13,5 +13,7 @@ fun decodeImage(bytes: ByteArray): ImageBitmap? = BitmapFactory.decodeByteArray(
 
 fun radarBack() = Nav.back()
 
+fun showHourly() = Nav.go(Screen.HOURLY)
+
 /** Su Android non c'è la rotellina del mouse. */
 fun androidx.compose.ui.Modifier.wheelZoom(onSteps: (Float) -> Unit): androidx.compose.ui.Modifier = this

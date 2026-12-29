@@ -1,5 +1,6 @@
 package com.marco.mlmeteo.desktop
 
+import com.marco.mlmeteo.*
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -32,24 +33,6 @@ import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
-import com.marco.mlmeteo.AppColors
-import com.marco.mlmeteo.AppState
-import com.marco.mlmeteo.Fmt
-import com.marco.mlmeteo.LocalAppColors
-import com.marco.mlmeteo.LocalUiStyle
-import com.marco.mlmeteo.MapLayer
-import com.marco.mlmeteo.MapModels
-import com.marco.mlmeteo.MultiMap
-import com.marco.mlmeteo.alertColor
-import com.marco.mlmeteo.buildColors
-import com.marco.mlmeteo.conditionText
-import com.marco.mlmeteo.drawWeather
-import com.marco.mlmeteo.levelName
-import com.marco.mlmeteo.loadHiRes
-import com.marco.mlmeteo.materialColors
-import com.marco.mlmeteo.skyOf
-import com.marco.mlmeteo.styleColors
-import com.marco.mlmeteo.uiStyleOf
 import java.awt.Font
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
@@ -95,7 +78,7 @@ private fun app(args: Array<String>) = application {
         val radar = withContext(Dispatchers.IO) {
             // ogni modello della mappa: scarica poche ore, disegna la prima e legge il vento
             val tests = MapModels.map { it.first to MapLayer.RAIN } + listOf("icon2i" to MapLayer.WIND, "gfs" to MapLayer.WIND)
-            tests.joinToString(" ") { (model, layer) ->
+            tests.map { (model, layer) ->
                 "$model-$layer=" + try {
                     val d = loadHiRes(model, layer, 3) { _, _ -> }
                     val img = d.render(0, layer) ?: error("nessuna immagine")
@@ -105,9 +88,11 @@ private fun app(args: Array<String>) = application {
                     // un server estero fermo non deve bloccare la pubblicazione: conta solo ItaliaMeteo e il Multimodello
                     (if (model == "icon2i" || model == "multi") "ERRORE" else "NON-RIUSCITO") + "($e)"
                 }
-            } + " multi=" + MultiMap.lastUsed.joinToString("+")
+            }.joinToString(" ") + " multi=" + MultiMap.lastUsed.joinToString("+")
         }
         println("SELFTEST radar $radar")
+        println("SELFTEST chiavi " + withContext(Dispatchers.IO) { if (ApiKeyStore.encrypt("prova 123")?.let { ApiKeyStore.decrypt(it) } == "prova 123") "ok" else "NON-RIUSCITO" })
+        println("SELFTEST schermate " + Shots.all())
         repeat(3) { delay(1000); log("radar", it) }
         exitApplication()
     }
@@ -128,7 +113,8 @@ private fun app(args: Array<String>) = application {
     @Suppress("UNUSED_VARIABLE") val tick = Desktop.changed
     val dark = s.uiStyle == "glass" || when (s.mode) { "light" -> false; "dark", "amoled" -> true; else -> WinSys.darkMode() }
     val accent = if (s.useWallpaper) WinSys.accent() ?: Color(s.manualColor) else Color(s.manualColor)
-    val colors = styleColors(s.uiStyle, buildColors(dark, s.mode == "amoled", accent, null))
+    // "Colori dal meteo": segue la località aperta nella finestra
+    val colors = themeColors(s, dark, accent, AppState.selected()?.let { AppState.forecasts[it.id]?.current })
 
     // icona della finestra (barra delle applicazioni): il tempo attuale, con il pallino delle allerte
     val winIcon: Painter = remember(f?.current?.code, f?.current?.isDay, s.iconSet, alertLevel, colors.accent) {
@@ -167,14 +153,17 @@ private fun app(args: Array<String>) = application {
             AppState.refreshAll(force = true)
         }
     }
-    val notified = remember { mutableSetOf<String>() }
     LaunchedEffect(Desktop.changed) {
-        if (!AppState.settings.notifAlerts) return@LaunchedEffect
-        AppState.mainPlace()?.let { p ->
-            AppState.alerts[p.id].orEmpty().filter { it.level >= AppState.settings.alertMinLevel && it.id !in notified }.forEach { a ->
-                notified += a.id
-                tray.sendNotification(Notification("Allerta ${levelName(a.level)} · ${p.name}", a.title, Notification.Type.Warning))
-            }
+        val name = AppState.mainPlace()?.name ?: return@LaunchedEffect
+        AppState.newAlerts().forEach { a ->
+            tray.sendNotification(Notification("${a.title} · $name", "${a.area} · ${a.source}", Notification.Type.Warning))
+        }
+    }
+    // previsioni del giorno e pioggia in arrivo
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            AppState.dueNotices().forEach { (title, text) -> tray.sendNotification(Notification(title, text, Notification.Type.Info)) }
         }
     }
 

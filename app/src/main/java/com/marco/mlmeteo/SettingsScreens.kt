@@ -481,30 +481,17 @@ fun NotificationsScreen() {
                 AppState.update { it.copy(notifRain = v) }; if (v) need()
             }
             Divider()
-            val slots = listOf(
-                "morning" to "Previsione del mattino",
-                "afternoon" to "Previsione del pomeriggio",
-                "evening" to "Previsione della sera",
-                "night" to "Previsione per domani (notte)",
-            )
-            slots.forEachIndexed { i, (slot, title) ->
+            DigestSlots.forEachIndexed { i, (slot, title) ->
                 if (i > 0) Divider()
-                val on = Background.digestOn(s, slot)
-                val m = Background.digestMinutes(s, slot)
-                SwitchRow(title, String.format(java.util.Locale.ITALY, "Alle %02d:%02d", m / 60, m % 60), Icons.Filled.AccessTime, checked = on) { v ->
-                    AppState.update {
-                        when (slot) {
-                            "afternoon" -> it.copy(notifAfternoon = v)
-                            "evening" -> it.copy(notifEvening = v)
-                            "night" -> it.copy(notifNight = v)
-                            else -> it.copy(notifMorning = v)
-                        }
-                    }
+                val on = digestOn(s, slot)
+                val m = digestMinutes(s, slot)
+                SwitchRow(title, "Alle ${clockText(m)}", Icons.Filled.AccessTime, checked = on) { v ->
+                    AppState.update { it.withDigest(slot, on = v) }
                     if (v) need()
                 }
                 if (on) {
                     Divider()
-                    SettingRow("Orario", String.format(java.util.Locale.ITALY, "Alle %02d:%02d", m / 60, m % 60), null, onClick = { picking = slot })
+                    SettingRow("Orario", "Alle ${clockText(m)}", null, onClick = { picking = slot })
                 }
             }
             Divider()
@@ -519,7 +506,7 @@ fun NotificationsScreen() {
         Hint("Le notifiche usano l'aggiornamento in background (Impostazioni → Notifiche e widget). Le previsioni del giorno possono arrivare con qualche minuto di ritardo se il telefono è in risparmio energetico.")
     }
     picking?.let { slot ->
-        val m0 = Background.digestMinutes(s, slot)
+        val m0 = digestMinutes(s, slot)
         val st = androidx.compose.material3.rememberTimePickerState(m0 / 60, m0 % 60, is24Hour = true)
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { picking = null },
@@ -527,15 +514,7 @@ fun NotificationsScreen() {
             text = { androidx.compose.material3.TimePicker(state = st) },
             confirmButton = {
                 TextButton(onClick = {
-                    val m = st.hour * 60 + st.minute
-                    AppState.update {
-                        when (slot) {
-                            "afternoon" -> it.copy(afternoonMinutes = m)
-                            "evening" -> it.copy(eveningMinutes = m)
-                            "night" -> it.copy(nightMinutes = m)
-                            else -> it.copy(morningMinutes = m)
-                        }
-                    }
+                    AppState.update { it.withDigest(slot, minutes = st.hour * 60 + st.minute) }
                     picking = null
                 }) { Text("OK") }
             },
@@ -599,12 +578,14 @@ fun InfoScreen() {
         CardBox {
             Text(
                 "Previsioni: Open-Meteo.com (CC BY 4.0) con i modelli di ECMWF, DWD, Météo-France, ItaliaMeteo ARPAE, UK Met Office, " +
-                    "NOAA, MeteoSwiss, KNMI, DMI, JMA, KMA, CMA, Environment Canada.\n" +
+                    "NOAA, MeteoSwiss, KNMI, DMI, JMA, CMA, Environment Canada.\n" +
                     "YR.no: MET Norway (api.met.no, CC BY 4.0).\n" +
                     "Qualità dell'aria: Copernicus Atmosphere Monitoring Service (via Open-Meteo).\n" +
-                    "Radar: Rain Viewer (rainviewer.com).\n" +
+                    "Radar: Dipartimento della Protezione Civile. Fulmini: EUMETSAT.\n" +
+                    "Mappe di previsione: ItaliaMeteo, Deutscher Wetterdienst, ECMWF (CC BY 4.0), NOAA.\n" +
+                    "Allerte: Protezione Civile, MeteoAlarm.\n" +
                     "Mappe: © OpenStreetMap contributors (openstreetmap.org/copyright).\n" +
-                    "Ricerca località: Open-Meteo Geocoding (GeoNames).",
+                    "Ricerca località: Open-Meteo Geocoding (GeoNames), OpenStreetMap Nominatim.",
                 color = LocalAppColors.current.inkDim, fontSize = 13.sp,
             )
         }

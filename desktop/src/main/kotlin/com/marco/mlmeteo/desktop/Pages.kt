@@ -1,5 +1,9 @@
 package com.marco.mlmeteo.desktop
 
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.marco.mlmeteo.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,20 +51,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.marco.mlmeteo.AppState
-import com.marco.mlmeteo.alertColor
-import com.marco.mlmeteo.Fmt
-import com.marco.mlmeteo.IconSets
-import com.marco.mlmeteo.LocalAppColors
-import com.marco.mlmeteo.Place
-import com.marco.mlmeteo.SixColors
-import com.marco.mlmeteo.Sources
-import com.marco.mlmeteo.UiStyles
-import com.marco.mlmeteo.WeatherIcon
-import com.marco.mlmeteo.WeatherRepo
-import com.marco.mlmeteo.conditionText
-import com.marco.mlmeteo.levelName
-import com.marco.mlmeteo.uiCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -82,13 +72,16 @@ fun PlacesPage() {
     var query by Dbg::query
     var results by remember { mutableStateOf<List<Place>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(query) {
-        if (query.trim().length < 2) { results = emptyList(); return@LaunchedEffect }
+        if (query.trim().length < 2) { results = emptyList(); searchError = null; return@LaunchedEffect }
         delay(350)
         searching = true
+        var failed = false
         results = try { WeatherRepo.searchPlaces(query.trim()).also { Log.d("Ricerca '${query.trim()}': ${it.size} risultati") } }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { Log.e("Ricerca '${query.trim()}' non riuscita", e); emptyList() }
+            catch (e: Exception) { Log.e("Ricerca '${query.trim()}' non riuscita", e); searchError = e.message ?: "Errore di rete"; emptyList<Place>().also { failed = true } }
+        if (!failed) searchError = if (results.isEmpty()) "Nessun risultato" else null
         Dbg.lastResults = results
         searching = false
     }
@@ -101,6 +94,7 @@ fun PlacesPage() {
                 placeholder = { Text("Cerca una città (es. Palermo)") },
             )
             if (searching) Text("Cerco…", color = c.inkDim, fontSize = 13.sp)
+            else searchError?.let { Text(it, color = c.inkDim, fontSize = 13.sp) }
             results.forEach { p ->
                 Row(
                     Modifier.fillMaxWidth().uiCard().clickable { AppState.addPlace(p); query = "" }.padding(12.dp),
@@ -185,12 +179,17 @@ fun RadarPage() {
 
 // ------------------------------------------------------------------ Impostazioni (come Windows 11: categorie a sinistra)
 
-private enum class SetCat(val title: String) { LOOK("Aspetto"), SOURCE("Fonte dati"), UNITS("Unità"), NOTIF("Notifiche"), SYSTEM("Sistema"), INFO("Info") }
+enum class SetCat(val title: String) { LOOK("Aspetto"), HOME("Pagina Meteo"), SOURCE("Fonte dati"), UNITS("Unità"), NOTIF("Notifiche"), SYSTEM("Sistema"), INFO("Info") }
+
+/** Categoria aperta nelle impostazioni. */
+object SettingsNav {
+    var cat by mutableStateOf(SetCat.LOOK)
+}
 
 @Composable
 fun SettingsPage() {
     val c = LocalAppColors.current
-    var cat by remember { mutableStateOf(SetCat.LOOK) }
+    var cat by SettingsNav::cat
     Column(Modifier.fillMaxSize()) {
         PageHeader("Impostazioni")
         Row(Modifier.fillMaxSize()) {
@@ -208,6 +207,7 @@ fun SettingsPage() {
                 ScrollPage {
                     when (cat) {
                         SetCat.LOOK -> LookSettings()
+                        SetCat.HOME -> HomeSettings()
                         SetCat.SOURCE -> SourceSettings()
                         SetCat.UNITS -> UnitSettings()
                         SetCat.NOTIF -> NotifSettings()
@@ -256,6 +256,8 @@ private fun LookSettings() {
                 .clickable { AppState.update { it.copy(useWallpaper = false, manualColor = argb) } })
         }
     }
+    SetRow("Colori dal meteo", "Tutta la grafica cambia con il tempo e con la notte") { Toggle(s.weatherColors) { v -> AppState.update { it.copy(weatherColors = v) } } }
+    if (!s.weatherColors) SetRow("Sfumatura in base al meteo", "Un tocco di colore, solo con \"Colori dal meteo\" spento") { Toggle(s.weatherTint) { v -> AppState.update { it.copy(weatherTint = v) } } }
     SetRow("Animazioni", "Icone e sfondo dell'intestazione") {
         Tabs(listOf("once" to "All'apertura", "always" to "Sempre", "icons" to "Solo icone", "off" to "No"), s.animations) { v -> AppState.update { it.copy(animations = v) } }
     }
@@ -284,20 +286,81 @@ private fun LookSettings() {
     }
 }
 
+/** Quali pannelli mostrare nella pagina Meteo e in che ordine. */
+@Composable
+private fun HomeSettings() {
+    val c = LocalAppColors.current
+    val s = AppState.settings
+    SetRow("Giorni di previsione") { Tabs(listOf("5" to "5", "7" to "7", "10" to "10", "14" to "14", "16" to "16"), s.daysCount.toString()) { v -> AppState.update { it.copy(daysCount = v.toInt()) } } }
+    SetRow("Consigli abbigliamento", "Cosa mettersi, nelle fasce della giornata") { Toggle(s.clothingTips) { v -> AppState.update { it.copy(clothingTips = v) } } }
+    Text("Con la finestra larga giorni, tendenza e radar stanno nella colonna a destra e le schede piccole sono raggruppate.", color = c.inkDim, fontSize = 12.sp)
+    val list = s.orderedItems().filter { !it.locked && it != HomeItem.ALERTS }
+    fun move(from: Int, to: Int) {
+        val ids = list.map { it.id }.toMutableList()
+        ids.add(to, ids.removeAt(from))
+        AppState.update { st -> st.copy(homeOrder = st.orderedItems().map { it.id }.filter { it !in ids } + ids) }
+    }
+    list.forEachIndexed { i, item ->
+        Row(Modifier.fillMaxWidth().uiCard().padding(start = 16.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(item.title, color = c.ink, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            IconButton(onClick = { move(i, i - 1) }, enabled = i > 0) { Icon(Icons.Outlined.ArrowUpward, "Su", tint = c.inkDim) }
+            IconButton(onClick = { move(i, i + 1) }, enabled = i < list.lastIndex) { Icon(Icons.Outlined.ArrowDownward, "Giù", tint = c.inkDim) }
+            Toggle(item.id !in s.hidden) { v -> AppState.update { it.copy(hidden = if (v) it.hidden - item.id else it.hidden + item.id) } }
+        }
+    }
+    Text("Ripristina predefiniti", color = c.accent, fontSize = 14.sp, modifier = Modifier.clickable {
+        AppState.update { it.copy(homeOrder = DefaultHomeOrder, hidden = emptySet(), daysCount = 10) }
+    })
+}
+
 @Composable
 private fun SourceSettings() {
     val c = LocalAppColors.current
     val s = AppState.settings
-    (listOf(Sources.consensus) + Sources.free.filter { f -> AppState.places.isEmpty() || AppState.places.any { Sources.covers(f.id, it.lat, it.lon) } }).forEach { src ->
-        Row(
-            Modifier.fillMaxWidth().uiCard().clickable { AppState.update { it.copy(sourceId = src.id) } }.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(s.sourceId == src.id, { AppState.update { it.copy(sourceId = src.id) } })
-            Column {
-                Text(src.name, color = c.ink, fontSize = 14.sp)
-                Text(if (src.id == "consensus") "Media pesata di ECMWF, AIFS, ICON, ItaliaMeteo, Météo-France e Met Office" else src.area, color = c.inkDim, fontSize = 12.sp)
+    val fmt = Fmt(s)
+    val place = AppState.selected()
+    // temperatura attuale secondo ogni fonte, per confrontarle
+    var compare by remember { mutableStateOf<Map<String, Pair<Double, Int>?>?>(null) }
+    LaunchedEffect(place?.id) { compare = null; if (place != null) compare = try { WeatherRepo.compareAll(place) } catch (e: java.io.IOException) { emptyMap() } }
+
+    @Composable
+    fun row(src: Source, sub: String, enabled: Boolean = true, trailing: @Composable () -> Unit = {}) = Row(
+        Modifier.fillMaxWidth().uiCard().clickable(enabled = enabled) { AppState.update { it.copy(sourceId = src.id) } }.padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(s.sourceId == src.id, { AppState.update { it.copy(sourceId = src.id) } }, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text(src.name, color = c.ink, fontSize = 14.sp)
+            Text(sub, color = c.inkDim, fontSize = 12.sp)
+        }
+        trailing()
+    }
+    Text("La fonte scelta vale per tutte le località." + (place?.let { " Temperature attuali a ${it.name}." } ?: ""), color = c.inkDim, fontSize = 12.sp)
+    val average = compare?.filterKeys { it in Sources.consensusMembers }?.values?.filterNotNull()?.map { it.first }?.filter { it.ok() }?.takeIf { it.isNotEmpty() }?.average()
+    row(Sources.consensus, "Media pesata di ECMWF, AIFS, ICON, ItaliaMeteo, Météo-France e Met Office") {
+        if (average != null) Text(fmt.temp(average), color = c.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    }
+    Sources.free.filter { f -> AppState.places.isEmpty() || AppState.places.any { Sources.covers(f.id, it.lat, it.lon) } }.forEach { src ->
+        val v = compare?.get(src.id)
+        row(src, src.area + (if (v != null) " · ${conditionText(v.second)}" else if (!compare.isNullOrEmpty()) " · non disponibile qui" else "")) {
+            if (v != null) {
+                WeatherIcon(v.second, true, 26.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(fmt.temp(v.first), color = c.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+    Text("Con la tua chiave API", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+    Text("Le chiavi restano su questo PC, cifrate con il tuo utente di Windows. Salva la chiave e poi scegli la fonte.", color = c.inkDim, fontSize = 12.sp)
+    Sources.keyed.forEach { src ->
+        val saved = s.apiKeys[src.id].orEmpty()
+        var text by remember(src.id, saved) { mutableStateOf(saved) }
+        row(src, if (saved.isNotEmpty()) "Chiave salvata" else "Inserisci la chiave per usarla", enabled = saved.isNotEmpty()) {
+            OutlinedTextField(text, { text = it.trim() }, Modifier.width(260.dp), singleLine = true, label = { Text("Chiave API") }, visualTransformation = PasswordVisualTransformation())
+            Spacer(Modifier.width(12.dp))
+            Text("Salva", color = if (text != saved) c.accent else c.inkDim, fontSize = 14.sp, modifier = Modifier.clickable(enabled = text != saved) {
+                AppState.update { it.copy(apiKeys = if (text.isEmpty()) it.apiKeys - src.id else it.apiKeys + (src.id to text)) }
+            })
         }
     }
 }
@@ -306,11 +369,14 @@ private fun SourceSettings() {
 private fun UnitSettings() {
     val s = AppState.settings
     SetRow("Temperatura") { Tabs(listOf("C" to "°C", "F" to "°F"), s.tempUnit) { v -> AppState.update { it.copy(tempUnit = v) } } }
-    SetRow("Vento") { Tabs(listOf("kmh" to "km/h", "ms" to "m/s", "kn" to "nodi", "bft" to "Beaufort"), s.windUnit) { v -> AppState.update { it.copy(windUnit = v) } } }
-    SetRow("Pioggia") { Tabs(listOf("mm" to "mm", "in" to "pollici"), s.rainUnit) { v -> AppState.update { it.copy(rainUnit = v) } } }
+    SetRow("Vento") { Tabs(listOf("kmh" to "km/h", "ms" to "m/s", "kn" to "nodi", "bft" to "Beaufort", "mph" to "mph"), s.windUnit) { v -> AppState.update { it.copy(windUnit = v) } } }
+    SetRow("Pioggia: cosa mostrare", "Se la fonte non dà la probabilità si vedono i millimetri") {
+        Tabs(listOf("prob" to "Probabilità", "mm" to "Quantità", "both" to "Entrambe"), s.rainDisplay) { v -> AppState.update { it.copy(rainDisplay = v) } }
+    }
+    SetRow("Quantità di pioggia") { Tabs(listOf("mm" to "mm", "in" to "pollici"), s.rainUnit) { v -> AppState.update { it.copy(rainUnit = v) } } }
     SetRow("Pressione") { Tabs(listOf("hpa" to "hPa", "mmhg" to "mmHg", "inhg" to "inHg"), s.pressureUnit) { v -> AppState.update { it.copy(pressureUnit = v) } } }
+    SetRow("Visibilità") { Tabs(listOf("km" to "chilometri", "mi" to "miglia"), s.visUnit) { v -> AppState.update { it.copy(visUnit = v) } } }
     SetRow("Orologio a 24 ore") { Toggle(s.clock24) { v -> AppState.update { it.copy(clock24 = v) } } }
-    SetRow("Giorni di previsione") { Tabs(listOf("7" to "7", "10" to "10", "14" to "14", "16" to "16"), s.daysCount.toString()) { v -> AppState.update { it.copy(daysCount = v.toInt()) } } }
 }
 
 @Composable
@@ -326,6 +392,22 @@ private fun NotifSettings() {
     SetRow("Pioggia forte", "Calcolata dalla previsione: da 10 mm/h o 30 mm (grave da 20 mm/h o 50 mm)") {
         Toggle(s.alertRain) { v -> AppState.update { it.copy(alertRain = v) }; AppState.refreshAlerts() }
     }
+    SetRow("Pioggia in arrivo", "\"Pioggia tra circa 15 minuti\"") { Toggle(s.notifRain) { v -> AppState.update { it.copy(notifRain = v) } } }
+    DigestSlots.forEach { (slot, title) ->
+        val on = digestOn(s, slot)
+        val at = digestMinutes(s, slot)
+        SetRow(title, if (on) "Alle ${clockText(at)}" else "Spenta") {
+            if (on) {
+                fun shift(by: Int) = AppState.update { it.withDigest(slot, minutes = Math.floorMod(at + by, 24 * 60)) }
+                IconButton(onClick = { shift(-15) }) { Icon(Icons.Outlined.Remove, "15 minuti prima", tint = LocalAppColors.current.inkDim) }
+                Text(clockText(at), color = LocalAppColors.current.ink, fontSize = 14.sp)
+                IconButton(onClick = { shift(15) }) { Icon(Icons.Outlined.Add, "15 minuti dopo", tint = LocalAppColors.current.inkDim) }
+            }
+            Toggle(on) { v -> AppState.update { it.withDigest(slot, on = v) } }
+        }
+    }
+    SetRow("Silenzio notturno", "Dalle 22 alle 7 niente pioggia e allerte gialle o arancioni") { Toggle(s.quietNight) { v -> AppState.update { it.copy(quietNight = v) } } }
+    Text("Le notifiche arrivano finché MLMeteo è aperta, anche solo nell'area di notifica.", color = LocalAppColors.current.inkDim, fontSize = 12.sp)
 }
 
 @Composable
@@ -381,9 +463,7 @@ private fun InfoSettings() {
         })
         Spacer(Modifier.width(16.dp))
         Text("Copia", color = c.accent, fontSize = 14.sp, modifier = Modifier.clickable {
-            try {
-                java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(java.awt.datatransfer.StringSelection(Log.tail(500)), null)
-            } catch (e: Exception) { }
+            copyText(Log.tail(500))
         })
     }
     SetRow("Log dettagliato", "Registra anche ricerche e aggiornamenti (utile per segnalare un problema)") {

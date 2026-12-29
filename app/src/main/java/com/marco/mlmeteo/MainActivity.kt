@@ -70,7 +70,7 @@ fun Root() {
     val s = AppState.settings
     val places = AppState.places
     val current = places.getOrNull(Nav.page)?.let { AppState.forecasts[it.id] }
-    MLTheme(s, weatherTintFor(current?.current?.code, current?.current?.isDay ?: true), current?.current) {
+    MLTheme(s, current?.current) {
         val c = LocalAppColors.current
         // icone della barra di stato leggibili anche quando i colori del meteo diventano scuri
         val view = androidx.compose.ui.platform.LocalView.current

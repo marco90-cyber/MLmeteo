@@ -25,7 +25,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import org.json.JSONObject
 import java.time.Duration
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -52,19 +51,8 @@ object Background {
         scheduleMorning(ctx, s)
     }
 
-    /** Le 4 previsioni del giorno: mattino, pomeriggio, sera, notte. */
-    val digests = listOf("morning", "afternoon", "evening", "night")
-
-    fun digestOn(s: Settings, slot: String) = when (slot) {
-        "afternoon" -> s.notifAfternoon; "evening" -> s.notifEvening; "night" -> s.notifNight; else -> s.notifMorning
-    }
-
-    fun digestMinutes(s: Settings, slot: String) = when (slot) {
-        "afternoon" -> s.afternoonMinutes; "evening" -> s.eveningMinutes; "night" -> s.nightMinutes; else -> s.morningMinutes
-    }
-
     fun scheduleMorning(ctx: Context, s: Settings = Prefs.loadSettings(ctx, withKeys = false)) {
-        digests.forEach { scheduleDigest(ctx, it, s) }
+        DigestSlots.forEach { (slot, _) -> scheduleDigest(ctx, slot, s) }
     }
 
     fun scheduleDigest(ctx: Context, slot: String, s: Settings = Prefs.loadSettings(ctx, withKeys = false)) {
@@ -145,7 +133,7 @@ class MorningWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         AppLog.d("Notifica del giorno: $slot")
         try {
             val main = Prefs.loadAllPlaces(ctx, s).pickMain(s)
-            if (main != null && Background.digestOn(s, slot)) {
+            if (main != null && digestOn(s, slot)) {
                 val f = try { WeatherRepo.forecast(main, Sources.byId(s.sourceId), s.apiKeys).also { ForecastStore.save(ctx, main.id, it) } }
                     catch (e: Exception) { ForecastStore.load(ctx, main.id) }
                 if (f != null) Notify.digest(ctx, main, f, s, slot)
@@ -184,12 +172,6 @@ object Notify {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    private fun quiet(s: Settings): Boolean {
-        if (!s.quietNight) return false
-        val h = LocalTime.now().hour
-        return h >= 22 || h < 7
-    }
-
     @android.annotation.SuppressLint("MissingPermission")
     private fun post(ctx: Context, id: Int, n: android.app.Notification) {
         if (!canPost(ctx)) return
@@ -202,7 +184,7 @@ object Notify {
         val sp = ctx.getSharedPreferences("mlmeteo_notif", Context.MODE_PRIVATE)
         val sent = sp.getStringSet("alerts", emptySet())!!.toMutableSet()
         for (a in list.filter { it.level >= s.alertMinLevel && it.id !in sent }) {
-            if (quiet(s) && a.level < 3) continue
+            if (quietNow(s) && a.level < 3) continue
             val whenTxt = a.start?.let { "dal " + it.format(DateTimeFormatter.ofPattern("EEE d HH:mm", Locale.ITALY)) } ?: ""
             val n = NotificationCompat.Builder(ctx, CH_ALERTS)
                 .setSmallIcon(R.drawable.ic_notify)
@@ -222,34 +204,14 @@ object Notify {
 
     /** "Pioggia tra X minuti" con i dati ogni 15 minuti; al massimo una volta ogni 3 ore. */
     suspend fun rainSoon(ctx: Context, p: Place, s: Settings) {
-        if (quiet(s)) return
+        if (quietNow(s)) return
         val sp = ctx.getSharedPreferences("mlmeteo_notif", Context.MODE_PRIVATE)
         if (System.currentTimeMillis() - sp.getLong("rainAt", 0) < 3 * 3600_000L) return
-        val url = "https://api.open-meteo.com/v1/forecast?latitude=${coord(p.lat)}" +
-            "&longitude=${coord(p.lon)}&minutely_15=precipitation&forecast_minutely_15=8&timezone=auto"
-        val body = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Net.get(url) }
-        val m = JSONObject(body).getJSONObject("minutely_15")
-        val times = m.getJSONArray("time")
-        val pr = m.getJSONArray("precipitation")
-        val now = LocalDateTime.now()
-        var rainingNow = false
-        var startMin = -1
-        var amount = 0.0
-        for (i in 0 until times.length()) {
-            val t = LocalDateTime.parse(times.getString(i))
-            val v = if (pr.isNull(i)) 0.0 else pr.getDouble(i)
-            val minutes = Duration.between(now, t).toMinutes()
-            if (minutes < -15) continue
-            if (minutes <= 0 && v >= 0.1) rainingNow = true
-            if (minutes in 1..75 && v >= 0.2 && startMin < 0) startMin = minutes.toInt()
-            if (minutes in 0..90) amount += v
-        }
-        if (rainingNow || startMin < 0) return
-        val rounded = ((startMin + 4) / 5 * 5).coerceAtLeast(5)
+        val (title, text) = rainSoonText(p) ?: return
         val n = NotificationCompat.Builder(ctx, CH_RAIN)
             .setSmallIcon(R.drawable.ic_notify)
-            .setContentTitle("Pioggia tra circa $rounded minuti")
-            .setContentText("${p.name} · circa ${String.format(Locale.ITALY, "%.1f", amount)} mm nella prossima ora e mezza")
+            .setContentTitle(title)
+            .setContentText(text)
             .setContentIntent(openApp(ctx))
             .setAutoCancel(true)
             .build()
@@ -257,70 +219,8 @@ object Notify {
         sp.edit().putLong("rainAt", System.currentTimeMillis()).apply()
     }
 
-    /**
-     * Previsione del giorno, come:
-     * "9° - Pioggia | Massima: 13° - Minima: 6°"
-     * "Oggi - Pioggia. Massima 13°. Vento da nord-nordovest a 16 km/h, con raffiche fino a 44 km/h verso le 11:00.
-     *  Probabilità di precipitazioni 100%, 2,6mm."
-     */
     fun digest(ctx: Context, p: Place, f: Forecast, s: Settings, slot: String) {
-        val fmt = Fmt(s)
-        val now = f.localNow
-        val today = now.toLocalDate()
-        val tomorrow = today.plusDays(1)
-        val d0 = f.days.firstOrNull { it.date == today } ?: f.days.firstOrNull() ?: return
-        val d1 = f.days.firstOrNull { it.date == tomorrow }
-        // finestra di ore descritta
-        val (label, from, to, day) = when (slot) {
-            "afternoon" -> Quad("Pomeriggio", today.atTime(13, 0), today.atTime(19, 0), d0)
-            "evening" -> Quad("Stasera", today.atTime(18, 0), tomorrow.atTime(0, 0), d0)
-            "night" -> Quad("Domani", tomorrow.atTime(6, 0), tomorrow.atTime(23, 0), d1 ?: d0)
-            else -> Quad("Oggi", today.atTime(6, 0), tomorrow.atTime(0, 0), d0)
-        }
-        val hrs = f.hours.filter { !it.time.isBefore(from.coerceAtLeast(now.withMinute(0))) && it.time.isBefore(to) }
-            .ifEmpty { f.hours.filter { !it.time.isBefore(from) && it.time.isBefore(to) } }
-        val code = if (slot == "morning" || slot == "night" || hrs.isEmpty()) day.code else mainCode(hrs.map { it.code })
-        val cond = conditionText(code)
-        val title = when (slot) {
-            "night" -> "${fmt.temp(f.current.temp)} - ${conditionText(f.current.code, f.current.isDay)} | Domani: Massima ${fmt.temp(day.tMax)} - Minima ${fmt.temp(day.tMin)}"
-            else -> "${fmt.temp(f.current.temp)} - ${conditionText(f.current.code, f.current.isDay)} | Massima: ${fmt.temp(d0.tMax)} - Minima: ${fmt.temp(d0.tMin)}"
-        }
-        val sb = StringBuilder("$label - $cond.")
-        when (slot) {
-            "morning", "night" -> {
-                sb.append(" Massima ${fmt.temp(day.tMax)}")
-                if (slot == "night") sb.append(", minima ${fmt.temp(day.tMin)}")
-                sb.append(".")
-            }
-            "afternoon" -> hrs.maxOfOrNull { it.temp }?.let { sb.append(" Massima ${fmt.temp(it)}.") }
-            else -> hrs.minOfOrNull { it.temp }?.let { sb.append(" Minima ${fmt.temp(it)}.") }
-        }
-        // vento: media e direzione prevalente, raffica più forte e quando
-        val wind = hrs.filter { it.wind.ok() }
-        if (wind.isNotEmpty()) {
-            val avg = wind.map { it.wind }.average()
-            val dirs = wind.filter { it.windDir.ok() }
-            val dir = if (dirs.isEmpty()) Double.NaN else {
-                val x = dirs.sumOf { kotlin.math.sin(Math.toRadians(it.windDir)) * it.wind }
-                val y = dirs.sumOf { kotlin.math.cos(Math.toRadians(it.windDir)) * it.wind }
-                (Math.toDegrees(kotlin.math.atan2(x, y)) + 360) % 360
-            }
-            sb.append(" Vento")
-            if (dir.ok()) sb.append(" da ${windDirLong(dir)}")
-            sb.append(" a ${fmt.wind(avg)}")
-            val g = hrs.filter { it.gust.ok() }.maxByOrNull { it.gust }
-            if (g != null && g.gust >= avg + 10) sb.append(", con raffiche fino a ${fmt.wind(g.gust)} verso le ${fmt.time(g.time)}")
-            sb.append(".")
-        }
-        // pioggia: probabilità massima e millimetri totali
-        val prob = if (slot == "morning" || slot == "night") day.precipProb else hrs.maxRainProb() ?: Double.NaN
-        val mm = if (slot == "morning" || slot == "night") day.precipSum else hrs.totalRain()
-        if (prob.ok() || (mm.ok() && mm >= 0.1)) {
-            sb.append(" Probabilità di precipitazioni ${if (prob.ok()) "${prob.roundToInt()}%" else "—"}")
-            if (mm.ok() && mm >= 0.1) sb.append(", ${fmt.rain(mm).replace(" mm", "mm")}")
-            sb.append(".")
-        }
-        val body = sb.toString()
+        val (title, body) = dailyDigest(f, s, slot) ?: return
         val n = NotificationCompat.Builder(ctx, CH_MORNING)
             .setSmallIcon(R.drawable.ic_notify)
             .setContentTitle(title)
@@ -332,19 +232,6 @@ object Notify {
             .build()
         val id = when (slot) { "afternoon" -> 4; "evening" -> 5; "night" -> 6; else -> ID_MORNING }
         post(ctx, id, n)
-    }
-
-    private data class Quad(val label: String, val from: LocalDateTime, val to: LocalDateTime, val day: Day)
-
-    /** Cielo prevalente: il più "importante" che compare in almeno un quarto delle ore, altrimenti il più frequente. */
-    private fun mainCode(codes: List<Int>): Int {
-        val bySky = codes.groupBy { skyOf(it) }
-        val order = listOf(Sky.STORM, Sky.SNOW, Sky.RAIN, Sky.DRIZZLE, Sky.FOG)
-        for (sky in order) {
-            val l = bySky[sky] ?: continue
-            if (l.size * 4 >= codes.size) return l.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
-        }
-        return codes.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: 3
     }
 
     /** Notifica fissa con la temperatura come icona nella barra di stato. */

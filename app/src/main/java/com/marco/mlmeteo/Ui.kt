@@ -72,14 +72,6 @@ fun SectionTitle(text: String) {
     Text(text.uppercase(java.util.Locale.ITALY), color = c.inkDim, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 8.dp))
 }
 
-@Composable
-fun CardBox(modifier: Modifier = Modifier, padding: Int = 16, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxWidth().uiCard().padding(padding.dp),
-        content = content,
-    )
-}
-
 /** true dentro un [Group]: i separatori diventano lo stacco tra le schede, come in MLauncher. */
 private val LocalInGroup = androidx.compose.runtime.compositionLocalOf { false }
 
