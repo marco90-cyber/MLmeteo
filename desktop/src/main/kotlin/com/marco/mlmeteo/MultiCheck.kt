@@ -34,11 +34,13 @@ object MultiCheck {
         for (id in listOf("icon2i", "iconeu")) {
             val m = all.firstOrNull { it.id == id } ?: continue
             var fade = 0.0; var move = 0.0; var fadeHit = 0.0; var moveHit = 0.0; var n = 0
-            for (h in 0L..3L) {
+            // movimento stimato da ore alterne, così non vede quella nascosta
+            val even = calc.motion((-1L..5L step 2).mapNotNull { MultiMap.field(m, t.plusHours(it)) })
+            for (h in 0L..4L step 2) {
                 val a = MultiMap.field(m, t.plusHours(h - 1)) ?: continue
                 val o = MultiMap.field(m, t.plusHours(h)) ?: continue
                 val b = MultiMap.field(m, t.plusHours(h + 1)) ?: continue
-                val x = FloatArray(a.size) { (a[it] + b[it]) / 2 }; val y = calc.between(a, b, calc.motion(a, b), 0.5f)
+                val x = FloatArray(a.size) { (a[it] + b[it]) / 2 }; val y = calc.between(a, b, even, 0.5f)
                 fade += error(x, o); move += error(y, o); fadeHit += csi(x, o); moveHit += csi(y, o)
                 n++
             }
@@ -47,6 +49,6 @@ object MultiCheck {
         val t0 = System.nanoTime()
         val hd = MultiMap.load { _, _ -> }
         val t1 = System.nanoTime(); hd.render(1, MapLayer.RAIN)
-        return out.append(" | ${hd.times.size} immagini da ${hd.times.first()} a ${hd.times.last()}, calcolo ${(t1 - t0) / 1_000_000} ms, disegno ${(System.nanoTime() - t1) / 1_000_000} ms").toString()
+        return out.append(" | movimento usato: ${MultiMap.lastMoved} | ${hd.times.size} immagini da ${hd.times.first()} a ${hd.times.last()}, calcolo ${(t1 - t0) / 1_000_000} ms, disegno ${(System.nanoTime() - t1) / 1_000_000} ms").toString()
     }
 }

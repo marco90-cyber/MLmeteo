@@ -40,6 +40,8 @@ object MultiMap {
     /** Modelli usati davvero nell'ultima media (quelli che hanno risposto). */
     @Volatile var lastUsed: List<String> = emptyList()
     @Volatile var lastMissing: List<String> = emptyList()
+    /** Se nell'ultima mappa il movimento della pioggia ha superato la verifica. */
+    @Volatile var lastMoved = false
 
     private fun nameOf(id: String) = when (id) { "icon2i" -> "ICON-2I"; "wrf" -> "WRF"; "ecmwf" -> "ECMWF"; "icond2" -> "ICON-D2"; else -> "ICON-EU" }
 
@@ -127,7 +129,9 @@ object MultiMap {
             // il valore di un'ora è la media di quell'ora: vale per il suo centro, mezz'ora prima della fine
             val maps = (0..HOURS + 1).map { hour.plusHours(it.toLong()) }.mapNotNull { t -> blend(members, t)?.let { t.minusMinutes(30) to it } }
             if (maps.isEmpty()) throw IOException("Dati non disponibili")
-            val moves = maps.zipWithNext { a, b -> calc.motion(a.second, b.second) }
+            val rain = maps.map { it.second }
+            val move = calc.checked(rain, calc.motion(rain))
+            lastMoved = move != null
             val now = LocalDateTime.now()
             val start = hour.plusMinutes(now.minute / STEP_MIN * STEP_MIN)
             val times = (0..HOURS * 60 / STEP_MIN).map { start.plusMinutes(it * STEP_MIN) }
@@ -137,7 +141,7 @@ object MultiMap {
                 val i = maps.indexOfLast { !it.first.isAfter(t) }.coerceIn(0, (maps.size - 2).coerceAtLeast(0))
                 val a = maps[i]; val b = maps.getOrNull(i + 1) ?: return a.second
                 val s = Duration.between(a.first, t).toMinutes().toFloat() / Duration.between(a.first, b.first).toMinutes()
-                return calc.between(a.second, b.second, moves[i], s)
+                return calc.between(a.second, b.second, move, s)
             }
             val runId = ZonedDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyyMMddHH"))
             HiRes(runId, times, grid.north, grid.south, grid.west, grid.east, wind = null, render = { k, layer ->

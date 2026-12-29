@@ -104,30 +104,38 @@ class RainBlend(private val w: Int, private val h: Int) {
         return c
     }
 
-    /** Movimento da [a] a [b], cercando lo spostamento che le fa somigliare di più; null se non piove. */
-    fun motion(a: FloatArray, b: FloatArray): Motion? {
+    /**
+     * Movimento tra una mappa e la successiva, cercando per ogni zona lo spostamento che spiega meglio
+     * tutte le coppie di [maps] insieme (il vento cambia poco in poche ore); null se non piove.
+     */
+    fun motion(maps: List<FloatArray>): Motion? {
         val f = 4
         val gw = w / f; val gh = h / f
-        val a4 = shrink(a, f); val b4 = shrink(b, f)
+        val small = maps.map { shrink(it, f) }; val half = maps.map { shrink(it, 2) }
+        if (small.size < 2) return null
         val mw = w / 2; val mh = h / 2
-        val a2 = shrink(a, 2); val b2 = shrink(b, 2)
+        fun sum(list: List<FloatArray>, gw: Int, gh: Int, ox: Int, oy: Int, n: Int, dx: Int, dy: Int): Float {
+            var c = 0f
+            for (k in 0 until list.size - 1) c += cost(list[k], list[k + 1], gw, gh, ox, oy, n, dx, dy)
+            return c
+        }
         val nx = (gw - BLOCK) / HOP + 1; val ny = (gh - BLOCK) / HOP + 1
         val vx = FloatArray(nx * ny); val vy = FloatArray(nx * ny); val sure = FloatArray(nx * ny)
         for (j in 0 until ny) for (i in 0 until nx) {
             val ox = i * HOP; val oy = j * HOP
             var wet = 0f
-            for (y in oy until oy + BLOCK) for (x in ox until ox + BLOCK) wet += a4[y * gw + x] + b4[y * gw + x]
+            for (y in oy until oy + BLOCK) for (x in ox until ox + BLOCK) for (k in 0 until small.size - 1) wet += small[k][y * gw + x] + small[k + 1][y * gw + x]
             if (wet < BLOCK * BLOCK) continue
-            val still = cost(a4, b4, gw, gh, ox, oy, BLOCK, 0, 0)
+            val still = sum(small, gw, gh, ox, oy, BLOCK, 0, 0)
             var best = still; var bx = 0; var by = 0
             for (dy in -RANGE..RANGE) for (dx in -RANGE..RANGE) {
                 // a parità, vince lo spostamento più corto
-                val c = cost(a4, b4, gw, gh, ox, oy, BLOCK, dx, dy) + PULL * wet * (dx * dx + dy * dy) / (RANGE * RANGE)
+                val c = sum(small, gw, gh, ox, oy, BLOCK, dx, dy) + PULL * wet * (dx * dx + dy * dy) / (RANGE * RANGE)
                 if (c < best) { best = c; bx = dx; by = dy }
             }
             val k = j * nx + i
             // poi più fine (2 celle), e il minimo della parabola per le frazioni
-            fun fine(dx: Int, dy: Int) = cost(a2, b2, mw, mh, ox * 2, oy * 2, BLOCK * 2, dx, dy)
+            fun fine(dx: Int, dy: Int) = sum(half, mw, mh, ox * 2, oy * 2, BLOCK * 2, dx, dy)
             var fb = Float.MAX_VALUE; var fx = bx * 2; var fy = by * 2
             for (dy in by * 2 - 2..by * 2 + 2) for (dx in bx * 2 - 2..bx * 2 + 2) { val c = fine(dx, dy); if (c < fb) { fb = c; fx = dx; fy = dy } }
             fun vertex(l: Float, m: Float, r: Float): Float { val d = l - 2 * m + r; return if (d <= 1e-3f) 0f else ((l - r) / (2 * d)).coerceIn(-0.5f, 0.5f) }
@@ -141,9 +149,9 @@ class RainBlend(private val w: Int, private val h: Int) {
             if (sure[k] == 0f) return@FloatArray 0f
             val near = sure.indices.filter { sure[it] > 0f && abs(it % nx - k % nx) <= 4 && abs(it / nx - k / nx) <= 4 }
             fun median(v: FloatArray): Float {
-                val half = near.sumOf { sure[it].toDouble() } / 2
+                val mid = near.sumOf { sure[it].toDouble() } / 2
                 var acc = 0.0
-                for (q in near.sortedBy { v[it] }) { acc += sure[q]; if (acc >= half) return v[q] }
+                for (q in near.sortedBy { v[it] }) { acc += sure[q]; if (acc >= mid) return v[q] }
                 return 0f
             }
             if (abs(vx[k] - median(vx)) + abs(vy[k] - median(vy)) > 6f) sure[k] * 0.01f else sure[k]
@@ -198,6 +206,27 @@ class RainBlend(private val w: Int, private val h: Int) {
             }
         }
         return out
+    }
+
+    private fun hits(f: FloatArray, truth: FloatArray): IntArray {
+        var hit = 0; var any = 0
+        for (i in f.indices) { val a = f[i] >= 0.3f; val b = truth[i] >= 0.3f; if (a && b) hit++; if (a || b) any++ }
+        return intArrayOf(hit, any)
+    }
+
+    /**
+     * Prova [m] sulle mappe stesse: nasconde un'ora, la ricostruisce dalle due vicine con e senza movimento,
+     * e tiene il movimento solo se indovina meglio dove piove (con rovesci piccoli e sparsi può sbagliare).
+     */
+    fun checked(maps: List<FloatArray>, m: Motion?): Motion? {
+        if (m == null || maps.size < 3) return null
+        val double = Motion(m.nx, m.ny, FloatArray(m.dx.size) { m.dx[it] * 2 }, FloatArray(m.dy.size) { m.dy[it] * 2 })
+        val with = IntArray(2); val without = IntArray(2)
+        for (k in 1 until maps.size - 1) {
+            hits(between(maps[k - 1], maps[k + 1], double, 0.5f), maps[k]).forEachIndexed { i, v -> with[i] += v }
+            hits(between(maps[k - 1], maps[k + 1], null, 0.5f), maps[k]).forEachIndexed { i, v -> without[i] += v }
+        }
+        return m.takeIf { with[0].toDouble() / with[1].coerceAtLeast(1) > without[0].toDouble() / without[1].coerceAtLeast(1) }
     }
 
     private companion object {
