@@ -1,0 +1,27 @@
+name: Prova radar (precisione)
+
+# Confronta il radar previsto con la pioggia caduta davvero. Nessuna release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Misura
+        shell: bash
+        run: |
+          gradle :desktop:run --args="--prova-radar" --no-daemon --console=plain > log.txt 2>&1 || { grep -E '^e: |rror|xception' log.txt | head -20; tail -20 log.txt; exit 1; }
+          grep RADAR log.txt

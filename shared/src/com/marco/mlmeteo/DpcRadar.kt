@@ -73,7 +73,7 @@ object DpcRadar {
         }
     }
 
-    private fun lastTime(): Long {
+    internal fun lastTime(): Long {
         val o = JSONObject(Net.get("https://radar-api.protezionecivile.it/findLastProductByType?type=SRI"))
         return o.getJSONArray("lastProducts").getJSONObject(0).getLong("time")
     }
@@ -108,6 +108,11 @@ object DpcRadar {
         if (frames.isEmpty()) throw IOException("Radar Protezione Civile non disponibile")
         val future = withContext(Dispatchers.Default) { nowcast(frames, stepMin) }
         frames + future
+    }
+
+    /** L'immagine di un istante preciso, o null se l'archivio non ce l'ha. */
+    internal suspend fun frameAt(time: Long): Frame? = withContext(Dispatchers.IO) {
+        try { downloadTif(time)?.let { Frame(time, quantize(decodeTiff(it), mapping), false) } } catch (e: Exception) { null }
     }
 
     /** Solo l'ultima immagine del radar (per il widget). */
