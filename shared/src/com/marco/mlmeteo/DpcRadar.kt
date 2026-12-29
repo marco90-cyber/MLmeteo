@@ -14,7 +14,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.pow
@@ -29,8 +30,7 @@ import kotlin.math.tan
  * Ogni file è un GeoTIFF 1200x1400 float32 compresso LZW, proiezione Trasversa di Mercatore
  * (lat 42°, lon 12,5°), pixel di 1 km. L'app lo riproietta in Web Mercator su una griglia fissa
  * e salva ogni frame come intensità a 8 bit (scala logaritmica) per occupare poca memoria.
- * Con gli ultimi frame calcola anche il movimento della pioggia e la "spinge" in avanti
- * fino a 60 minuti (radar previsto).
+ * Dopo gli ultimi frame aggiunge il radar previsto, calcolato da [Nowcast].
  */
 object DpcRadar {
     // Area coperta (gradi)
@@ -49,6 +49,8 @@ object DpcRadar {
 
     const val NODATA: Byte = -1 // 255
     private const val Q_SCALE = 36.0
+    /** Fin dove arriva il radar previsto. */
+    const val FORECAST_MIN = 120
 
     fun contains(lat: Double, lon: Double) = lat in 36.0..47.2 && lon in 6.0..19.0
 
@@ -105,14 +107,21 @@ object DpcRadar {
                 }
             }.awaitAll()
         }.filterNotNull()
-        if (frames.isEmpty()) throw IOException("Radar Protezione Civile non disponibile")
-        val future = withContext(Dispatchers.Default) { nowcast(frames, stepMin) }
+        if (frames.isEmpty()) throw IOException(
+            // servizio fermo da ore o giorni: meglio dirlo, invece di un errore generico
+            if (System.currentTimeMillis() - last > 2 * 3600_000L)
+                "la Protezione Civile non manda immagini dal ${localDateTime(last).format(DateTimeFormatter.ofPattern("d MMMM 'alle' HH:mm", Locale.ITALY))}"
+            else "Radar Protezione Civile non disponibile",
+        )
+        val future = withContext(Dispatchers.Default) {
+            Nowcast(W, H).forecast(frames.map { Nowcast.Image(it.time, it.q) }, stepMin, FORECAST_MIN).map { Frame(it.time, it.q, true) }
+        }
         frames + future
     }
 
     /** L'immagine di un istante preciso, o null se l'archivio non ce l'ha. */
     internal suspend fun frameAt(time: Long): Frame? = withContext(Dispatchers.IO) {
-        try { downloadTif(time)?.let { Frame(time, quantize(decodeTiff(it), mapping), false) } } catch (e: Exception) { Log.d("Radar delle ${localDateTime(time)}: ${e.message}"); null }
+        try { downloadTif(time)?.let { Frame(time, quantize(decodeTiff(it), mapping), false) } } catch (e: Exception) { null }
     }
 
     /** Solo l'ultima immagine del radar (per il widget). */
@@ -338,118 +347,5 @@ object DpcRadar {
         val pal = palette
         for (i in px.indices) px[i] = pal[q[i].toInt() and 0xFF]
         return imageFromPixels(px, W, h)
-    }
-
-    // ------------------------------------------------------------------ radar previsto
-
-    /**
-     * Stima il movimento della pioggia tra il penultimo frame (20 min prima) e l'ultimo
-     * confrontando blocchi, poi sposta l'ultimo frame in avanti di 10..60 minuti.
-     */
-    private fun nowcast(frames: List<Frame>, stepMin: Int): List<Frame> {
-        if (frames.size < 3) return emptyList()
-        val now = frames.last()
-        val prev = frames[frames.size - 3] // 20 minuti prima
-        val gapMin = ((now.time - prev.time) / 60_000.0).coerceAtLeast(1.0)
-        val h = H
-        // griglia ridotta 4x (valore massimo nel blocco)
-        val f = 4
-        val dw = W / f; val dh = h / f
-        fun down(q: ByteArray): IntArray {
-            val d = IntArray(dw * dh)
-            for (y in 0 until dh) for (x in 0 until dw) {
-                var mx = 0
-                for (yy in 0 until f) for (xx in 0 until f) {
-                    val v = q[(y * f + yy) * W + x * f + xx].toInt() and 0xFF
-                    if (v != 255 && v > mx) mx = v
-                }
-                d[y * dw + x] = mx
-            }
-            return d
-        }
-        val a = down(prev.q)
-        val b = down(now.q)
-        val bs = 12
-        val step = 6
-        val r = 6
-        val bx = (dw - bs) / step + 1
-        val by = (dh - bs) / step + 1
-        val vx = DoubleArray(bx * by) { Double.NaN }
-        val vy = DoubleArray(bx * by) { Double.NaN }
-        val goodX = ArrayList<Double>(); val goodY = ArrayList<Double>()
-        for (j in 0 until by) for (i in 0 until bx) {
-            val ox = i * step; val oy = j * step
-            var wet = 0
-            for (y in 0 until bs) for (x in 0 until bs) if (b[(oy + y) * dw + ox + x] > 20) wet++
-            if (wet < bs * bs / 10) continue
-            var best = Long.MAX_VALUE; var bdx = 0; var bdy = 0
-            for (dy in -r..r) for (dx in -r..r) {
-                var cost = 0L
-                for (y in 0 until bs) {
-                    val sy = oy + y - dy
-                    for (x in 0 until bs) {
-                        val sx = ox + x - dx
-                        val pv = if (sx in 0 until dw && sy in 0 until dh) a[sy * dw + sx] else 0
-                        cost += abs(b[(oy + y) * dw + ox + x] - pv)
-                    }
-                    if (cost >= best) break
-                }
-                if (cost < best || (cost == best && dx * dx + dy * dy < bdx * bdx + bdy * bdy)) { best = cost; bdx = dx; bdy = dy }
-            }
-            vx[j * bx + i] = bdx.toDouble(); vy[j * bx + i] = bdy.toDouble()
-            goodX += bdx.toDouble(); goodY += bdy.toDouble()
-        }
-        if (goodX.isEmpty()) return emptyList()
-        val medX = goodX.sorted()[goodX.size / 2]
-        val medY = goodY.sorted()[goodY.size / 2]
-        // riempi i buchi con la mediana e leviga (media 3x3)
-        val fx = DoubleArray(vx.size) { if (vx[it].isNaN()) medX else vx[it] }
-        val fy = DoubleArray(vy.size) { if (vy[it].isNaN()) medY else vy[it] }
-        val sx = DoubleArray(fx.size); val sy = DoubleArray(fy.size)
-        for (j in 0 until by) for (i in 0 until bx) {
-            var tx = 0.0; var ty = 0.0; var nn = 0
-            for (jj in (j - 1)..(j + 1)) for (ii in (i - 1)..(i + 1)) {
-                if (ii in 0 until bx && jj in 0 until by) { tx += fx[jj * bx + ii]; ty += fy[jj * bx + ii]; nn++ }
-            }
-            sx[j * bx + i] = tx / nn; sy[j * bx + i] = ty / nn
-        }
-        // velocità per pixel (pixel pieni per minuto), interpolando i centri dei blocchi
-        fun field(px: Int, py: Int, arr: DoubleArray): Double {
-            val gx = ((px.toDouble() / f - bs / 2.0) / step).coerceIn(0.0, (bx - 1).toDouble())
-            val gy = ((py.toDouble() / f - bs / 2.0) / step).coerceIn(0.0, (by - 1).toDouble())
-            val i0 = gx.toInt().coerceAtMost(bx - 2).coerceAtLeast(0); val j0 = gy.toInt().coerceAtMost(by - 2).coerceAtLeast(0)
-            val i1 = (i0 + 1).coerceAtMost(bx - 1); val j1 = (j0 + 1).coerceAtMost(by - 1)
-            val tx = (gx - i0).coerceIn(0.0, 1.0); val ty = (gy - j0).coerceIn(0.0, 1.0)
-            val top = arr[j0 * bx + i0] * (1 - tx) + arr[j0 * bx + i1] * tx
-            val bot = arr[j1 * bx + i0] * (1 - tx) + arr[j1 * bx + i1] * tx
-            return (top * (1 - ty) + bot * ty) * f / gapMin
-        }
-        // campo a risoluzione ridotta per velocità
-        val cw = W / 8; val ch = h / 8
-        val cvx = FloatArray(cw * ch); val cvy = FloatArray(cw * ch)
-        for (y in 0 until ch) for (x in 0 until cw) {
-            cvx[y * cw + x] = field(x * 8 + 4, y * 8 + 4, sx).toFloat()
-            cvy[y * cw + x] = field(x * 8 + 4, y * 8 + 4, sy).toFloat()
-        }
-        val out = ArrayList<Frame>()
-        for (k in 1..(60 / stepMin)) {
-            val lead = k * stepMin
-            val q = ByteArray(W * h)
-            for (y in 0 until h) {
-                val cy = (y / 8).coerceAtMost(ch - 1)
-                for (x in 0 until W) {
-                    val cx = (x / 8).coerceAtMost(cw - 1)
-                    val srcX = (x - cvx[cy * cw + cx] * lead).roundToInt()
-                    val srcY = (y - cvy[cy * cw + cx] * lead).roundToInt()
-                    q[y * W + x] = if (srcX in 0 until W && srcY in 0 until h) {
-                        val v = now.q[srcY * W + srcX]
-                        // fuori dalla copertura radar di oggi: lascia la copertura del frame attuale
-                        if (v == NODATA) now.q[y * W + x].let { if (it == NODATA) NODATA else 0 } else v
-                    } else now.q[y * W + x].let { if (it == NODATA) NODATA else 0 }
-                }
-            }
-            out += Frame(now.time + lead * 60_000L, q, true)
-        }
-        return out
     }
 }

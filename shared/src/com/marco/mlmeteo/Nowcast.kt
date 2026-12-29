@@ -22,7 +22,7 @@ class Nowcast(private val w: Int, private val h: Int, private val p: Params = Pa
         /** Sfumatura dei dettagli: raggio in pixel dopo 60 minuti (0 = nessuna). */
         val blur: Double = 3.0,
         /** Quanto conta la tendenza a crescere o indebolirsi vista nell'ultima mezz'ora (0 = niente). */
-        val trend: Double = 0.0,
+        val trend: Double = 0.4,
         /** Distanza (in passi di blocco) a cui le zone vicine si influenzano. */
         val reach: Double = 2.0,
     )
