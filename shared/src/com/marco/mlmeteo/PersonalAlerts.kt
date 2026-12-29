@@ -53,7 +53,7 @@ fun personalNotice(r: PersonalRule, f: Forecast, air: AirQuality?, s: Settings):
         val first = hit.firstOrNull() ?: return null
         val peak = worst(hit)
         val start = if (!first.time.isAfter(now)) "Già adesso" else "Dalle ${fmt.hourLabel(first.time)}" + if (first.time.toLocalDate() != today) " di domani" else ""
-        val top = if (peak.time == first.time) "" else ", il picco verso le ${fmt.hourLabel(peak.time)}" + if (peak.time.toLocalDate() != first.time.toLocalDate()) " di domani" else ""
+        val top = if (peak.time == first.time) "" else ", ${if (r == PersonalRule.FROST) "la minima" else "il picco"} verso le ${fmt.hourLabel(peak.time)}" + if (peak.time.toLocalDate() != first.time.toLocalDate()) " di domani" else ""
         return notice(first.time.toLocalDate(), text(peak), "$start$top.")
     }
     return when (r) {
@@ -65,7 +65,7 @@ fun personalNotice(r: PersonalRule, f: Forecast, air: AirQuality?, s: Settings):
             val day = if (now.hour < 15) today else today.plusDays(1)
             val uv = f.days.firstOrNull { it.date == day }?.uvMax ?: Double.NaN
             if (!uv.ok() || uv < limit) null
-            else notice(day, "Raggi UV ${uvText(uv).lowercase()}", "Indice fino a ${String.format(java.util.Locale.ITALY, "%.0f", uv)} ${if (day == today) "oggi" else "domani"}.")
+            else notice(day, "Indice UV ${uvText(uv).lowercase()}", "Fino a ${String.format(java.util.Locale.ITALY, "%.0f", uv)} ${if (day == today) "oggi" else "domani"}.")
         }
         PersonalRule.AIR -> {
             val aqi = air?.aqi ?: Double.NaN
