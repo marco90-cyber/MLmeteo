@@ -23,10 +23,11 @@ jobs:
       - name: Risposta del server
         shell: bash
         run: |
-          T=$(curl -s 'https://radar-api.protezionecivile.it/findLastProductByType?type=SRI' | tee /dev/stderr | grep -oE '"time" *: *[0-9]+' | grep -oE '[0-9]+')
-          echo "RADAR time=$T"
-          curl -s -w '\nRADAR http=%{http_code}\n' -X POST -H 'Content-Type: application/json' -d "{\"productType\":\"SRI\",\"productDate\":$T}" https://radar-api.protezionecivile.it/downloadProduct | tee r.txt | sed 's/?.*//' | cut -c1-300 | sed 's/^/RADAR /'
-          U=$(grep -oE 'https[^"]+' r.txt | head -1); curl -s -o t.tif -w 'RADAR file http=%{http_code} %{size_download}\n' "$U"; echo "RADAR $(file t.tif | cut -c1-400)"
+          P=https://radar-api.protezionecivile.it
+          for t in SRI VMI; do echo "RADAR $t $(curl -s -w ' http=%{http_code}' "$P/findLastProductByType?type=$t" | cut -c1-200)"; done
+          T=$(curl -s "$P/findLastProductByType?type=SRI" | grep -oE '"time" *: *[0-9]+' | grep -oE '[0-9]+')
+          NOW=$(( $(date +%s) / 600 * 600 ))
+          for d in $T $((NOW-1200))000 $((NOW-86400))000; do echo "RADAR $d http=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d "{\"productType\":\"SRI\",\"productDate\":$d}" $P/downloadProduct)"; done
       - name: Misura
         shell: bash
         run: |
