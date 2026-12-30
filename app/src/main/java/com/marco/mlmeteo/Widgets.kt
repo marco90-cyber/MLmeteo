@@ -775,12 +775,14 @@ object Widgets {
             val k = over("extras"); val sh = dp(stripDp)
             p.pill(pad, y, w - pad, y + sh, p.faded(c.card2.copy(alpha = 0.75f)))
             val ep = p.text(13f * sEx * k, c.ink, true); val isz = dp(16f * sEx * k)
-            val slot = (w - pad * 2 - dp(12f)) / row.size
+            // ognuno prende la larghezza del suo testo e lo spazio che resta si divide in parti uguali
+            val wide = row.map { isz + dp(5f) + ep.measureText(it.second) }
+            val space = (w - pad * 2 - dp(12f) - wide.sum()) / row.size
+            var x0 = pad + dp(6f) + space / 2
             row.forEachIndexed { i, (iv, v) ->
-                val txt = p.fit(ep, v, slot - isz - dp(7f))
-                val x0 = pad + dp(6f) + slot * i + (slot - isz - dp(5f) - ep.measureText(txt)) / 2
                 drawVector(cv, iv, x0, y + (sh - isz) / 2, isz, c.accent.toArgb())
-                cv.drawText(txt, x0 + isz + dp(5f), y + sh / 2 + ep.textSize * 0.36f, ep)
+                cv.drawText(v, x0 + isz + dp(5f), y + sh / 2 + ep.textSize * 0.36f, ep)
+                x0 += wide[i] + space
             }
             y += sh
         }
@@ -927,11 +929,12 @@ object Widgets {
             val next = f.hours.drop(n).firstOrNull { wet(it) } ?: return "Niente pioggia in arrivo"
             return "Niente pioggia fino a ${at(next)}"
         }
+        val what = when (skyOf(start.code)) { Sky.SNOW -> "Neve"; Sky.STORM -> "Temporali"; else -> "Pioggia" }
         if (start === hrs.first()) {
-            val stop = f.hours.firstOrNull { !wet(it) } ?: return "Pioggia continua"
-            return "Pioggia fino alle ${at(stop)}".replace("alle domani ", "a domani ")
+            val stop = f.hours.firstOrNull { !wet(it) } ?: return "$what senza pause"
+            return "$what fino alle ${at(stop)}".replace("alle domani ", "a domani ")
         }
-        return "Pioggia dalle ${at(start)}".replace("dalle domani ", "da domani ")
+        return "$what dalle ${at(start)}".replace("dalle domani ", "da domani ")
     }
 
     /** Colonnine: chiare = probabilità, piene = millimetri. */

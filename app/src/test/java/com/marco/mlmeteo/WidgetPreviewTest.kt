@@ -1,11 +1,18 @@
 package com.marco.mlmeteo
 
 import android.content.Context
+import android.appwidget.AppWidgetManager
 import android.graphics.Bitmap
+import android.os.Bundle
+import android.util.SizeF
+import android.view.View
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
@@ -82,6 +89,9 @@ class WidgetPreviewTest {
         shot("e1_trasparente", m, 370, 190, sun, WidgetCfg(opacity = 0, textMode = "light"))
         shot("e2_vecchi_dati", m, 370, 295, forecast(63, true, 11.0, listOf(63, 61, 3, 2, 0), ageH = 7))
         shot("e3_senza_dati", m, 370, 190, null)
+        shot("e4_sovrapposto", m, 370, 295, sun, WidgetCfg(overlap = true, sizes = mapOf("currentTemp" to 150, "hoursIcon" to 130, "extras" to 80)))
+        shot("e5_grande", m, 370, 400, rain, WidgetCfg(sizes = mapOf("hoursText" to 130, "hoursIcon" to 130, "daysText" to 120, "name" to 130)))
+        shot("e6_solo_giorni", m, 370, 190, rain, WidgetCfg(showCurrent = false, showHours = false, extras = emptyList()))
         shot("f1_mini_sole", WidgetKind.MINI, 88, 88, sun)
         shot("f2_mini_notte", WidgetKind.MINI, 88, 88, night)
         shot("f3_mini_2x2", WidgetKind.MINI, 180, 190, rain)
@@ -89,5 +99,49 @@ class WidgetPreviewTest {
         shot("g2_pioggia_2x2", WidgetKind.RAIN, 180, 190, rain)
         shot("g3_pioggia_asciutto", WidgetKind.RAIN, 370, 190, forecast(0, true, 20.0, listOf(0, 1)))
         shot("g4_pioggia_4x1", WidgetKind.RAIN, 370, 88, rain)
+    }
+
+    /** Il widget vero, con i tasti e le zone per i tocchi, come lo mostra il launcher (verticale e orizzontale). */
+    @Test
+    fun widgetCompleto() {
+        val place = Place("p9", "Palermo", "Sicilia", 38.11, 13.36, cc = "it")
+        Prefs.savePlaces(ctx, listOf(place))
+        ForecastStore.save(ctx, place.id, forecast(63, true, 11.0, listOf(63, 61, 3, 95, 2, 0)))
+        WidgetStore.saveAlertLevel(ctx, place.id, listOf(FakeWeather.alerts()[1]))
+        val m = AppWidgetManager.getInstance(ctx)
+        for ((name, cls, kind) in listOf(
+            Triple("h1_completo", WidgetMedium::class.java, WidgetKind.WEATHER),
+            Triple("h2_completo_pioggia", WidgetRain::class.java, WidgetKind.RAIN),
+        )) {
+            val id = shadowOf(m).createWidget(cls, R.layout.widget_image)
+            m.updateAppWidgetOptions(id, Bundle().apply {
+                putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(370f, 190f), SizeF(640f, 120f)))
+            })
+            assertEquals(2, Widgets.sizesDp(ctx, m, id, kind).size)
+            Widgets.update(ctx, m, id, kind)
+            val v = shadowOf(m).getViewFor(id)
+            val refresh = v.findViewById<View>(R.id.widget_refresh)
+            assertEquals(View.VISIBLE, refresh.visibility)
+            assertTrue(v.findViewById<View>(R.id.widget_image).contentDescription.startsWith("Palermo"))
+            run {
+                val w = 370; val h = 190
+                val d = ctx.resources.displayMetrics.density
+                val pw = (w * d).toInt(); val ph = (h * d).toInt()
+                v.measure(View.MeasureSpec.makeMeasureSpec(pw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(ph, View.MeasureSpec.EXACTLY))
+                v.layout(0, 0, pw, ph)
+                val b = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                v.draw(android.graphics.Canvas(b))
+                save(name, b)
+            }
+        }
+    }
+
+    /** Dati di 7 ore fa: "Ora" deve essere davvero adesso. */
+    @Test
+    fun datiVecchi() {
+        val f = forecast(63, true, 11.0, listOf(63, 61, 3, 2, 0), ageH = 7).untilNow()
+        assertEquals(LocalDateTime.now().truncatedTo(ChronoUnit.HOURS), f.hours.first().time)
+        assertEquals(f.hours.first().temp, f.current.temp, 0.01)
+        assertEquals(LocalDateTime.now().toLocalDate(), f.days.first().date)
     }
 }
