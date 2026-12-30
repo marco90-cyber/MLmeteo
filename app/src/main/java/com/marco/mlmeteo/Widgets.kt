@@ -44,23 +44,62 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.roundToInt
 
 open class BaseWidget(private val kind: WidgetKind) : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        ids.forEach { Widgets.update(context, manager, it, kind) }
-        if (kind == WidgetKind.RADAR) Widgets.refreshRadarIfOld(context)
+    /** Lavoro fuori dal thread principale: il sistema tiene vivo il processo finché non è finito. */
+    private fun async(context: Context, work: (Context) -> Unit) {
+        val pending: PendingResult? = goAsync()
+        val app = context.applicationContext
+        Widgets.background(app) { try { work(app) } finally { pending?.finish() } }
     }
 
-    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle) {
-        Widgets.update(context, manager, id, kind)
-        if (kind == WidgetKind.RADAR) Widgets.refreshNow(context)
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = async(context) { ctx ->
+        val env = WidgetEnv(ctx)
+        ids.forEach { Widgets.update(ctx, manager, it, kind, env) }
+        if (kind == WidgetKind.RADAR) Widgets.refreshRadarIfOld(ctx)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: Bundle) = async(context) { ctx ->
+        Widgets.update(ctx, manager, id, kind)
+        if (kind == WidgetKind.RADAR) Widgets.refreshNow(ctx)
     }
 
     override fun onDeleted(context: Context, ids: IntArray) {
         ids.forEach { WidgetStore.remove(context, it) }
     }
 
+    /** Backup ripristinato su un telefono nuovo: i widget cambiano numero, le loro impostazioni li seguono. */
+    override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) = WidgetStore.move(context, oldIds, newIds)
+
     override fun onEnabled(context: Context) {
         Background.schedule(context)
     }
+}
+
+/** Impostazioni, località e previsioni lette una volta sola per tutti i widget di un aggiornamento. */
+class WidgetEnv(val ctx: Context) {
+    val s: Settings by lazy { Prefs.loadSettings(ctx, withKeys = false) }
+    private val places by lazy { Prefs.loadAllPlaces(ctx, s) }
+    private val forecasts = HashMap<String, Forecast?>()
+
+    fun place(cfg: WidgetCfg): Place? = places.firstOrNull { it.id == cfg.place } ?: places.pickMain(s)
+    @Synchronized
+    fun forecast(place: Place?): Forecast? = place?.let { p -> forecasts.getOrPut(p.id) { ForecastStore.load(ctx, p.id)?.untilNow() } }
+}
+
+/**
+ * Previsione riportata ad adesso: se i dati sono di qualche ora fa, le ore e i giorni già passati spariscono
+ * e il "meteo attuale" diventa quello previsto per quest'ora.
+ */
+fun Forecast.untilNow(): Forecast {
+    val now = nowThere()
+    val thisHour = now.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+    val left = hours.dropWhile { it.time.isBefore(thisHour) }
+    val h = left.firstOrNull() ?: return this
+    val old = System.currentTimeMillis() - fetchedAt > 75 * 60_000L
+    val cur = if (!old || !h.temp.ok()) current else current.copy(
+        temp = h.temp, feels = if (h.feels.ok()) h.feels else h.temp, code = h.code, isDay = h.isDay,
+        windSpeed = if (h.wind.ok()) h.wind else current.windSpeed, windGusts = h.gust, windDir = h.windDir, precip = h.precip,
+    )
+    return copy(current = cur, hours = left, days = days.dropWhile { it.date.isBefore(now.toLocalDate()) }.ifEmpty { days }, localNow = now)
 }
 
 /** Widget meteo: si adatta alla grandezza. (Piccolo e grande restano solo per i widget già messi.) */
@@ -85,6 +124,13 @@ object Widgets {
         WidgetRain::class.java to WidgetKind.RAIN,
     )
 
+    /** I widget si disegnano uno alla volta, mai sul thread principale. */
+    private val worker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    fun background(ctx: Context, work: () -> Unit) {
+        worker.execute { try { work() } catch (e: Exception) { AppLog.init(ctx); AppLog.w("Widget: ${e.message}") } }
+    }
+
     /** Tutti i widget messi: (id, tipo). */
     fun all(ctx: Context): List<Pair<Int, WidgetKind>> {
         val m = AppWidgetManager.getInstance(ctx)
@@ -98,29 +144,34 @@ object Widgets {
 
     fun updateAll(ctx: Context) {
         val m = AppWidgetManager.getInstance(ctx)
-        all(ctx).forEach { (id, k) -> update(ctx, m, id, k) }
+        val env = WidgetEnv(ctx)
+        all(ctx).forEach { (id, k) -> update(ctx, m, id, k, env) }
     }
 
-    fun placeFor(ctx: Context, widgetId: Int, cfg: WidgetCfg = WidgetStore.cfg(ctx, widgetId)): Place? {
-        val s = Prefs.loadSettings(ctx, withKeys = false)
-        val places = Prefs.loadAllPlaces(ctx, s)
-        return places.firstOrNull { it.id == cfg.place } ?: places.pickMain(s)
-    }
+    fun placeFor(ctx: Context, widgetId: Int, cfg: WidgetCfg = WidgetStore.cfg(ctx, widgetId)): Place? = WidgetEnv(ctx).place(cfg)
 
     /** Località usate dai widget (per aggiornarle in background). */
-    fun placeIds(ctx: Context): List<String> = all(ctx).filter { !WidgetStore.isRemoved(ctx, it.first) }
-        .mapNotNull { placeFor(ctx, it.first)?.id }.distinct()
+    fun placeIds(ctx: Context): List<String> {
+        val env = WidgetEnv(ctx)
+        return all(ctx).filter { !WidgetStore.isRemoved(ctx, it.first) }
+            .mapNotNull { env.place(WidgetStore.cfg(ctx, it.first))?.id }.distinct()
+    }
 
     const val ACTION_REFRESH = "com.marco.mlmeteo.WIDGET_REFRESH"
 
     /** Tocco sull'icona di aggiornamento: scarica subito i dati e ridisegna i widget. */
     fun refreshNow(ctx: Context) {
-        ctx.getSharedPreferences("mlmeteo_widgets", Context.MODE_PRIVATE).edit()
-            .putLong("refreshing", System.currentTimeMillis()).apply()
-        updateAll(ctx)
+        // senza rete il lavoro aspetta: "Aggiornamento…" resterebbe scritto per ore
+        val online = ctx.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork != null
+        if (online) {
+            ctx.getSharedPreferences("mlmeteo_widgets", Context.MODE_PRIVATE).edit()
+                .putLong("refreshing", System.currentTimeMillis()).apply()
+            background(ctx) { updateAll(ctx) }
+        }
         androidx.work.WorkManager.getInstance(ctx).enqueueUniqueWork(
             "mlmeteo-widget-refresh", androidx.work.ExistingWorkPolicy.REPLACE,
             androidx.work.OneTimeWorkRequestBuilder<UpdateWorker>()
+                .setInputData(androidx.work.workDataOf("wait" to true))
                 .setConstraints(androidx.work.Constraints.Builder().setRequiredNetworkType(androidx.work.NetworkType.CONNECTED).build())
                 .build(),
         )
@@ -159,6 +210,29 @@ object Widgets {
         return w to h
     }
 
+    /**
+     * Tutte le misure che il launcher può usare per questo widget (verticale, orizzontale, schermo aperto):
+     * ognuna ha la sua immagine, così ruotando non si deforma.
+     */
+    fun sizesDp(ctx: Context, m: AppWidgetManager, id: Int, kind: WidgetKind): List<Pair<Int, Int>> {
+        val opts = m.getAppWidgetOptions(id)
+        val list = if (Build.VERSION.SDK_INT >= 31) {
+            @Suppress("DEPRECATION")
+            opts.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES).orEmpty()
+                .map { it.width.toInt() to it.height.toInt() }
+        } else listOf(
+            opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) to opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+            opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) to opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+        )
+        return list.filter { it.first > 0 && it.second > 0 }.distinct().take(4).ifEmpty { listOf(sizeDp(ctx, m, id, kind)) }
+    }
+
+    /** Pixel massimi di ogni immagine: Android limita la memoria totale di un widget a una volta e mezza lo schermo. */
+    fun maxPixels(ctx: Context, images: Int): Int {
+        val d = ctx.resources.displayMetrics
+        return minOf(1_400_000L, d.widthPixels.toLong() * d.heightPixels * 5 / 4 / images.coerceAtLeast(1)).toInt()
+    }
+
     fun defaultSize(kind: WidgetKind) = when (kind) {
         WidgetKind.WEATHER -> 320 to 190
         WidgetKind.MINI -> 80 to 80
@@ -167,9 +241,9 @@ object Widgets {
     }
 
     /** Pixel dell'immagine per ogni dp (ridotti se il widget è enorme, per restare sotto i limiti di Android). */
-    fun bitmapScale(wDp: Int, hDp: Int, density: Float): Float {
+    fun bitmapScale(wDp: Int, hDp: Int, density: Float, maxPx: Int = 1_400_000): Float {
         var scale = density
-        while (wDp * scale * hDp * scale > 1_400_000) scale *= 0.85f
+        while (wDp * scale * hDp * scale > maxPx) scale *= 0.85f
         return scale
     }
 
@@ -200,16 +274,35 @@ object Widgets {
         "main" to R.id.zone_main, "hours" to R.id.zone_hours, "rain" to R.id.zone_rain, "days" to R.id.zone_days,
     )
 
-    fun update(ctx: Context, m: AppWidgetManager, id: Int, kind: WidgetKind) {
+    fun update(ctx: Context, m: AppWidgetManager, id: Int, kind: WidgetKind, env: WidgetEnv = WidgetEnv(ctx)) {
         try {
-            val (wDp, hDp) = sizeDp(ctx, m, id, kind)
-            if (WidgetStore.isRemoved(ctx, id)) { m.updateAppWidget(id, removedViews(ctx, wDp, hDp)); return }
+            val sizes = sizesDp(ctx, m, id, kind)
+            val maxPx = maxPixels(ctx, sizes.size)
+            val views = sizes.map { (w, h) -> views(ctx, id, kind, env, w, h, maxPx) }
+            val rv = when {
+                views.size == 1 -> views[0]
+                Build.VERSION.SDK_INT >= 31 -> RemoteViews(sizes.zip(views).associate { (sz, v) ->
+                    android.util.SizeF(sz.first.toFloat(), sz.second.toFloat()) to v
+                })
+                else -> RemoteViews(views[1], views[0]) // orizzontale, verticale
+            }
+            m.updateAppWidget(id, rv)
+        } catch (e: Exception) {
+            AppLog.init(ctx)
+            AppLog.w("Widget $kind non disegnato: ${e.message}")
+        }
+    }
+
+    /** Il widget completo (immagine, zone per i tocchi, tasti) per una misura. */
+    private fun views(ctx: Context, id: Int, kind: WidgetKind, env: WidgetEnv, wDp: Int, hDp: Int, maxPx: Int): RemoteViews {
+            if (WidgetStore.isRemoved(ctx, id)) return removedViews(env, wDp, hDp)
             val cfg = WidgetStore.cfg(ctx, id)
-            val place = placeFor(ctx, id, cfg)
+            val place = env.place(cfg)
             val busy = refreshing(ctx)
-            val r = render(ctx, kind, cfg, place, wDp, hDp, busy)
+            val r = render(env, kind, cfg, place, wDp, hDp, busy, maxPx)
             val rv = RemoteViews(ctx.packageName, R.layout.widget_image)
             rv.setImageViewBitmap(R.id.widget_image, r.bitmap)
+            rv.setContentDescription(R.id.widget_image, spoken(env, place))
             rv.setOnClickPendingIntent(R.id.widget_image, action(ctx, id, cfg.tapMain, 0))
             val dens = ctx.resources.displayMetrics.density
             zoneViews.forEachIndexed { i, (name, viewId) ->
@@ -226,7 +319,7 @@ object Widgets {
             }
             // aggiorna
             val showRefresh = kind != WidgetKind.MINI && wDp >= 140 && hDp >= 56
-            val c = colors(ctx, cfg, place?.let { ForecastStore.load(ctx, it.id)?.current })
+            val c = colors(env, cfg, env.forecast(place)?.current)
             rv.setOnClickPendingIntent(R.id.widget_refresh, action(ctx, id, "refresh", 6))
             rv.setInt(R.id.widget_refresh, "setColorFilter", (if (busy) c.accent else c.inkDim).toArgb())
             rv.setViewVisibility(R.id.widget_refresh, if (showRefresh) View.VISIBLE else View.GONE)
@@ -249,19 +342,27 @@ object Widgets {
                 rv.setViewVisibility(dotView, View.VISIBLE)
                 rv.setOnClickPendingIntent(dotView, action(ctx, id, "app", 7))
             } else rv.setViewVisibility(dotView, View.GONE)
-            m.updateAppWidget(id, rv)
-        } catch (e: Exception) { }
+            return rv
+    }
+
+    /** Quello che legge TalkBack. */
+    private fun spoken(env: WidgetEnv, place: Place?): String {
+        val f = env.forecast(place) ?: return "MLMeteo"
+        val fmt = Fmt(env.s)
+        val d = f.days.firstOrNull()
+        return "${place?.name}, ${fmt.temp(f.current.temp)}, ${conditionText(f.current.code, f.current.isDay)}" +
+            (if (d != null) ", massima ${fmt.temp(d.tMax)}, minima ${fmt.temp(d.tMin)}" else "")
     }
 
     /** Widget rimosso dalla pagina Widget: un messaggio e nessun tocco. */
-    private fun removedViews(ctx: Context, wDp: Int, hDp: Int): RemoteViews {
-        val p = Pen(ctx, WidgetCfg(opacity = 70), wDp, hDp)
+    private fun removedViews(env: WidgetEnv, wDp: Int, hDp: Int): RemoteViews {
+        val p = Pen(env, WidgetCfg(opacity = 70), wDp, hDp)
         p.background()
         val t1 = p.text(13f, p.c.ink, true, Paint.Align.CENTER)
         val t2 = p.text(11f, p.c.inkDim, align = Paint.Align.CENTER)
         p.cv.drawText(p.fit(t1, "Widget rimosso", p.w - p.dp(16f)), p.w / 2f, p.h / 2f - p.dp(2f), t1)
         p.cv.drawText(p.fit(t2, "Tienilo premuto per toglierlo", p.w - p.dp(16f)), p.w / 2f, p.h / 2f + p.dp(14f), t2)
-        val rv = RemoteViews(ctx.packageName, R.layout.widget_image)
+        val rv = RemoteViews(env.ctx.packageName, R.layout.widget_image)
         rv.setImageViewBitmap(R.id.widget_image, p.bmp)
         listOf(R.id.zone_main, R.id.zone_hours, R.id.zone_rain, R.id.zone_days, R.id.widget_alert, R.id.widget_alert2,
             R.id.widget_refresh, R.id.widget_settings).forEach { rv.setViewVisibility(it, View.GONE) }
@@ -284,8 +385,8 @@ object Widgets {
 
     // ------------------------------------------------------------------ colori
 
-    fun colors(ctx: Context, cfg: WidgetCfg, weather: Current? = null): AppColors {
-        val s = Prefs.loadSettings(ctx, withKeys = false)
+    fun colors(env: WidgetEnv, cfg: WidgetCfg, weather: Current? = null): AppColors {
+        val ctx = env.ctx; val s = env.s
         val sysDark = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val appDark = when (s.mode) { "light" -> false; "dark", "amoled" -> true; else -> sysDark }
         val dark = when (cfg.textMode) { "light" -> true; "dark" -> false; else -> appDark }
@@ -304,11 +405,11 @@ object Widgets {
         return if (cfg.colorMode == "custom") base.copy(card = lerp(base.card, Color(cfg.customColor), if (dark) 0.22f else 0.30f)) else base
     }
 
-    private fun icon(code: Int, isDay: Boolean, px: Int, set: Int, c: AppColors): Bitmap {
+    private fun icon(code: Int, isDay: Boolean, px: Int, set: Int, c: AppColors, accent: Color = c.accent, onLight: Boolean = !c.dark): Bitmap {
         val ib = Bitmap.createBitmap(px.coerceAtLeast(1), px.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = androidx.compose.ui.graphics.Canvas(ib.asImageBitmap())
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(px.toFloat(), px.toFloat())) {
-            drawWeather(skyOf(code), isDay, set, c.accent, c.ink)
+            drawWeather(skyOf(code), isDay, set, accent, c.ink, onLight = onLight)
         }
         return ib
     }
@@ -334,23 +435,25 @@ object Widgets {
 
     class Rendered(val bitmap: Bitmap, val zones: List<Pair<String, Float>>)
 
-    fun render(ctx: Context, kind: WidgetKind, cfg: WidgetCfg, place: Place?, wDp: Int, hDp: Int, busy: Boolean = false): Rendered {
-        val f = place?.let { ForecastStore.load(ctx, it.id) }
+    fun render(env: WidgetEnv, kind: WidgetKind, cfg: WidgetCfg, place: Place?, wDp: Int, hDp: Int, busy: Boolean = false, maxPx: Int = 1_400_000): Rendered {
+        val f = env.forecast(place)
+        val p = Pen(env, cfg, wDp, hDp, f?.current, maxPx)
         return when (kind) {
-            WidgetKind.WEATHER -> drawWeatherWidget(ctx, cfg, wDp, hDp, place, f, busy)
-            WidgetKind.MINI -> Rendered(drawMini(ctx, cfg, wDp, hDp, f), emptyList())
-            WidgetKind.RADAR -> Rendered(drawRadar(ctx, cfg, wDp, hDp, place, busy), emptyList())
-            WidgetKind.RAIN -> Rendered(drawRainWidget(ctx, cfg, wDp, hDp, place, f, busy), emptyList())
+            WidgetKind.WEATHER -> drawWeatherWidget(p, wDp, hDp, place, f, busy)
+            WidgetKind.MINI -> Rendered(drawMini(p, wDp, hDp, f), emptyList())
+            WidgetKind.RADAR -> Rendered(drawRadar(p, wDp, hDp, place, busy), emptyList())
+            WidgetKind.RAIN -> Rendered(drawRainWidget(p, wDp, hDp, place, f, busy), emptyList())
         }
     }
 
     // ------------------------------------------------------------------ disegno: strumenti comuni
 
-    private class Pen(val ctx: Context, val cfg: WidgetCfg, wDp: Int, hDp: Int, val weather: Current? = null) {
-        val s = Prefs.loadSettings(ctx, withKeys = false)
-        val c = colors(ctx, cfg, weather)
+    private class Pen(env: WidgetEnv, val cfg: WidgetCfg, wDp: Int, hDp: Int, val weather: Current? = null, maxPx: Int = 1_400_000) {
+        val ctx = env.ctx
+        val s = env.s
+        val c = colors(env, cfg, weather)
         val fmt = Fmt(s)
-        val scale = bitmapScale(wDp, hDp, ctx.resources.displayMetrics.density)
+        val scale = bitmapScale(wDp, hDp, ctx.resources.displayMetrics.density, maxPx)
         val w = (wDp * scale).toInt().coerceAtLeast(10)
         val h = (hDp * scale).toInt().coerceAtLeast(10)
         val bmp: Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -368,6 +471,12 @@ object Widgets {
             var x = t
             while (x.length > 1 && p.measureText("$x…") > maxW) x = x.dropLast(1)
             return "$x…"
+        }
+        /** Rimpicciolisce il testo (fino a [min] sp) finché entra; solo dopo lo taglia. */
+        fun shrink(p: Paint, t: String, maxW: Float, min: Float): String {
+            val wide = p.measureText(t)
+            if (wide > maxW && wide > 0) p.textSize = maxOf(dp(min), p.textSize * maxW / wide)
+            return fit(p, t, maxW)
         }
         /** Numeri grandi, come nella Home. */
         fun heavy(size: Float, color: Color, align: Paint.Align = Paint.Align.LEFT) = text(size, color, true, align).apply {
@@ -405,15 +514,15 @@ object Widgets {
                     cv.drawCircle(w * 0.88f, 0f, side * 0.62f, paint(sun, 0.16f))
                     cv.drawCircle(w * 0.88f, 0f, side * 0.38f, paint(sun, 0.18f))
                 } else {
-                    for (i in 0 until 22) {
+                    for (i in 0 until 16) {
                         val x = ((i * 73 + 29) % 100) / 100f * w
-                        val y = ((i * 41 + 7) % 100) / 100f * h
-                        cv.drawCircle(x, y, dp(if (i % 3 == 0) 1.6f else 1f), paint(white, 0.35f))
+                        val y = ((i * 41 + 7) % 100) / 100f * h * 0.6f
+                        cv.drawCircle(x, y, dp(if (i % 3 == 0) 1.4f else 0.9f), paint(white, 0.28f))
                     }
                 }
             }
             if (kind != Sky.CLEAR) {
-                val cloud = paint(white, if (c.dark) 0.06f else 0.38f)
+                val cloud = paint(white, if (c.dark) 0.05f else 0.24f)
                 fun puff(x: Float, y: Float, s: Float) {
                     val path = Path().apply {
                         addCircle(x, y, s * 0.55f, Path.Direction.CW)
@@ -424,13 +533,12 @@ object Widgets {
                     cv.drawPath(path, cloud)
                 }
                 puff(w * 0.58f, side * 0.16f, side * 0.2f)
-                puff(-side * 0.1f, h * 0.62f, side * 0.17f)
             }
             if (kind == Sky.RAIN || kind == Sky.DRIZZLE || kind == Sky.STORM) {
-                val drop = paint(if (c.dark) 0xFF9CC4FF.toInt() else 0xFF2F78C8.toInt(), 0.28f).apply { strokeWidth = dp(1.5f); strokeCap = Paint.Cap.ROUND }
+                val drop = paint(if (c.dark) 0xFF9CC4FF.toInt() else 0xFF2F78C8.toInt(), 0.17f).apply { strokeWidth = dp(1.5f); strokeCap = Paint.Cap.ROUND }
                 for (i in 0 until 26) {
                     val x = ((i * 61 + 13) % 100) / 100f * w
-                    val y = ((i * 37 + 3) % 100) / 100f * h
+                    val y = ((i * 37 + 3) % 100) / 100f * h * 0.6f
                     cv.drawLine(x, y, x - dp(3f), y + dp(9f), drop)
                 }
             }
@@ -457,26 +565,161 @@ object Widgets {
 
     // ------------------------------------------------------------------ widget meteo
 
+    /** "↑20° ↓12°": massima e minima di oggi. */
+    private fun range(p: Pen, d: Day) = "↑${p.fmt.temp(d.tMax)}  ↓${p.fmt.temp(d.tMin)}"
+
+    /** Orario dell'ultimo aggiornamento sotto il tasto ⟳: rosso se i dati sono vecchi. */
+    private fun drawUpdated(p: Pen, f: Forecast, busy: Boolean) {
+        val at = localDateTime(f.fetchedAt)
+        val hoursOld = (System.currentTimeMillis() - f.fetchedAt) / 3600_000.0
+        val txt = when { busy -> "…"; hoursOld >= 20 -> "${at.dayOfMonth}/${at.monthValue}"; else -> p.fmt.time(at) }
+        val col = if (!busy && hoursOld > 3) (if (p.c.dark) Color(0xFFFFB4AB) else Color(0xFFB3261E)) else p.c.inkDim
+        val tp = p.text(11f, col, hoursOld > 3, Paint.Align.CENTER)
+        p.shrink(tp, txt, p.dp(46f), 8f)
+        p.cv.drawText(txt, p.w - p.dp(27f), p.dp(50f), tp)
+    }
+
     /**
-     * Si adatta alla grandezza: le parti scelte vengono disegnate dall'alto finché c'è spazio
-     * (meteo attuale, dati extra, ore, grafico pioggia, giorni).
+     * Si adatta alla grandezza. Prima si decide cosa entra (meteo attuale, ore, dati extra, giorni, pioggia),
+     * poi lo spazio che avanza fa crescere le capsule, la temperatura e gli spazi tra le parti.
      */
-    private fun drawWeatherWidget(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Rendered {
-        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
-        val c = p.c; val fmt = p.fmt; val s = p.s; val w = p.w; val h = p.h; val cv = p.cv
+    private fun drawWeatherWidget(p: Pen, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Rendered {
+        val cfg = p.cfg; val c = p.c; val fmt = p.fmt; val s = p.s; val w = p.w; val h = p.h; val cv = p.cv
         fun dp(v: Float) = p.dp(v)
         p.background()
-        val pad = dp(if (hDp < 90) 12f else 16f)
-        val refreshSpace = if (wDp >= 140 && hDp >= 56) dp(40f) else 0f
+        val padDp = if (hDp < 110) 12f else 14f
+        val pad = dp(padDp)
+        val hasRefresh = wDp >= 140 && hDp >= 56
+        val refreshSpace = if (hasRefresh) dp(38f) else 0f
         if (place == null || f == null) {
-            cv.drawText("MLMeteo", pad, pad + dp(18f), p.text(18f, c.ink, true))
-            val msg = if (place == null) "Aggiungi una località nell'app" else if (busy) "Aggiornamento…" else "Tocca ⟳ o apri l'app"
-            cv.drawText(p.fit(p.text(13f, c.inkDim), msg, w - pad * 2), pad, pad + dp(40f), p.text(13f, c.inkDim))
+            val t1 = p.heavy(18f, c.ink); val t2 = p.text(13f, c.inkDim)
+            val msg = if (place == null) "Aggiungi una località nell'app" else if (busy) "Aggiornamento…" else "Tocca il tasto in alto per scaricare i dati"
+            val mid = h / 2f
+            cv.drawText(p.fit(t1, place?.name ?: "MLMeteo", w - pad * 2 - refreshSpace), pad, mid - dp(4f), t1)
+            cv.drawText(p.shrink(t2, msg, w - pad * 2 - refreshSpace, 10f), pad, mid + dp(16f), t2)
             return Rendered(p.bmp, listOf("main" to hDp.toFloat()))
         }
         val cur = f.current
-        val upd = localDateTime(f.fetchedAt)
-        val updTxt = if (busy) "Aggiornamento…" else "Agg. ${fmt.time(upd)}"
+        val today = f.days.firstOrNull()
+        val tempStr = fmt.temp(cur.temp)
+        val cond = conditionText(cur.code, cur.isDay)
+        val alertSpace = if (cfg.showAlert && WidgetStore.alertLevel(p.ctx, place.id) > 0) dp(34f) else 0f
+        val right = w - pad - refreshSpace - alertSpace
+        val ex = extrasFor(p, place, f)
+        if (cfg.showUpdated && hasRefresh) drawUpdated(p, f, busy)
+        fun heroIcon(x: Float, midY: Float, px: Float) {
+            val i = px.toInt().coerceAtLeast(1)
+            // il disegno ha un margine interno: si sposta un po' a sinistra per allinearsi al testo
+            cv.drawBitmap(icon(cur.code, cur.isDay, i, s.iconSet, c), x - px * 0.08f, midY - px / 2, null)
+        }
+
+        // ---------------- una riga sola (altezza sotto i 110 dp)
+        if (hDp < 110) {
+            val stacked = wDp < 240 // stretto: massima e minima sotto la temperatura
+            val mid = h / 2f
+            val ic = minOf(h - dp(20f), dp(62f), w * 0.3f) * cfg.size("currentIcon").coerceAtMost(1.3f)
+            heroIcon(pad, mid, ic)
+            val x = pad + ic * 0.92f + dp(8f)
+            val showRange = today != null && hDp >= 62
+            val tp = p.heavy((hDp * if (stacked) 0.38f else 0.48f).coerceIn(20f, 46f) * cfg.size("currentTemp").coerceAtMost(1.3f), c.ink)
+            if (stacked) {
+                p.shrink(tp, tempStr, w - x - pad - refreshSpace, 16f)
+                val cap = tp.textSize * 0.72f
+                val base = if (showRange) mid + (cap - dp(17f)) / 2 else mid + cap / 2
+                cv.drawText(tempStr, x, base, tp)
+                if (showRange) { val rp = p.text(12f, c.inkDim, true); cv.drawText(p.shrink(rp, range(p, today!!), w - x - dp(8f), 9f), x, base + dp(17f), rp) }
+                return Rendered(p.bmp, listOf("main" to hDp.toFloat()))
+            }
+            cv.drawText(tempStr, x, mid + tp.textSize * 0.36f, tp)
+            val tx = x + tp.measureText(tempStr) + dp(14f)
+            var avail = right - tx
+            val exN = ((avail - dp(130f)) / dp(80f)).toInt().coerceIn(0, minOf(2, ex.size))
+            ex.take(exN).forEachIndexed { i, (iv, v) ->
+                val x0 = right - (exN - i) * dp(80f) + dp(8f)
+                drawVector(cv, iv, x0, mid - dp(9f), dp(18f), c.accent.toArgb())
+                val ep = p.text(13f, c.ink)
+                cv.drawText(p.shrink(ep, v, dp(50f), 9f), x0 + dp(22f), mid + dp(5f), ep)
+            }
+            avail -= exN * dp(80f)
+            if (avail > dp(50f)) {
+                val lines = ArrayList<Pair<String, Paint>>()
+                lines += place.name to p.heavy(16f * cfg.size("name").coerceAtMost(1.3f), c.ink)
+                lines += cond to p.text(13f * cfg.size("condition").coerceAtMost(1.3f), c.inkDim)
+                if (showRange && hDp >= 74) lines += range(p, today!!) to p.text(13f, c.ink, true)
+                drawLines(p, lines, tx, mid, avail)
+            }
+            return Rendered(p.bmp, listOf("main" to hDp.toFloat()))
+        }
+
+        // ---------------- piano
+        // con la sovrapposizione lo spazio si divide come se tutto fosse al 100% e la grandezza scelta si applica solo al disegno
+        val ov = cfg.overlap
+        fun plan(key: String) = if (ov) 1f else cfg.size(key)
+        fun over(key: String) = if (ov) cfg.size(key) else 1f
+        val narrow = wDp < 240
+        val titled = narrow || hDp >= 380 || !cfg.showCurrent // il nome ha una riga tutta sua
+        val sHero = maxOf(plan("currentIcon"), plan("currentTemp"))
+        val nameSp = (if (narrow) 17f else if (titled) 21f else 17f) * plan("name")
+        val condSp = (if (titled && !narrow) 15f else 13f) * plan("condition")
+        val titleDp = if (!titled) 0f else maxOf(nameSp + 8f, if (hasRefresh && cfg.showUpdated && narrow) 40f else 0f)
+        var heroDp = if (!cfg.showCurrent) 0f else if (narrow) 50f * sHero else maxOf(58f * sHero, nameSp.takeIf { !titled }?.let { it + condSp + 22f } ?: 0f)
+        val underDp = if (narrow && cfg.showCurrent) condSp + 6f + (if (today != null) 18f else 0f) else 0f
+        val g = 8f
+        var free = hDp - padDp * 2 - titleDp - heroDp - underDp
+
+        // capsule delle ore e dei giorni: compatte, oppure complete con le righe di dettaglio
+        class Item(val label: String, val code: Int, val isDay: Boolean, val temp: String, val min: String?, val details: List<String>)
+        fun columns(ts: Float, isz: Float) = ((w - pad * 2 + dp(5f)) / dp(45f * maxOf(ts, isz * 0.8f, 1f) + 5f)).toInt().coerceIn(3, 12)
+        fun rainLines(prob: Double, mm: Double) = fmt.rainShort(prob, mm).split(" · ").filter { it.isNotEmpty() }
+        val hIs = plan("hoursIcon"); val hTs = plan("hoursText"); val dIs = plan("daysIcon"); val dTs = plan("daysText")
+        val hourItems = if (!cfg.showHours) emptyList() else f.hours.take(columns(hTs, hIs)).mapIndexed { i, x ->
+            if (i == 0) Item("Ora", cur.code, cur.isDay, tempStr, null, rainLines(x.precipProb, x.precip))
+            else Item(fmt.hourLabel(x.time), x.code, x.isDay, fmt.temp(x.temp), null, rainLines(x.precipProb, x.precip))
+        }
+        val todayDate = f.localNow.toLocalDate()
+        val dayItems = if (!cfg.showDays) emptyList() else f.days.take(columns(dTs, dIs)).map { d ->
+            Item(if (d.date == todayDate) "Oggi" else "${shortDay(d.date)} ${d.date.dayOfMonth}", d.code, true, fmt.temp(d.tMax), fmt.temp(d.tMin), rainLines(d.precipProb, d.precipSum))
+        }
+        fun smallDp(isz: Float, ts: Float) = 23f + 20.5f * ts + 24f * isz
+        fun detailRows(items: List<Item>) = (items.maxOfOrNull { it.details.size } ?: 0) + (if (items.any { it.min != null }) 1 else 0)
+        fun fullDp(items: List<Item>, isz: Float, ts: Float) = 27f + 22.5f * ts + 28f * isz + 15f * ts * detailRows(items)
+
+        // cosa entra, in ordine di importanza
+        fun take(want: Float): Boolean = (free >= want + g).also { if (it) free -= want + g }
+        var hoursDp = if (hourItems.isNotEmpty() && take(smallDp(hIs, hTs))) smallDp(hIs, hTs) else 0f
+        // dati extra: una striscia (o due) con gli elementi distribuiti
+        val sEx = plan("extras"); val stripDp = 27f * sEx
+        val exPaint = p.text(13f * sEx, c.ink, true)
+        val exRows = ArrayList<List<Pair<ImageVector, String>>>()
+        run {
+            var row = ArrayList<Pair<ImageVector, String>>(); var used = dp(12f)
+            for (e in ex) {
+                val need = dp(16f * sEx + 5f + 12f) + exPaint.measureText(e.second)
+                if (used + need > w - pad * 2 && row.isNotEmpty()) { exRows += row; row = ArrayList(); used = dp(12f) }
+                row += e; used += need
+            }
+            if (row.isNotEmpty()) exRows += row
+        }
+        var strips = if (exRows.isNotEmpty() && take(stripDp)) 1 else 0
+        var daysDp = if (dayItems.isNotEmpty() && take(smallDp(dIs, dTs))) smallDp(dIs, dTs) else 0f
+        val hrs = f.hours.take(24)
+        val wet = hrs.any { it.precip.orZero() >= 0.1 || it.precipProb.orZero() >= 20 }
+        var rainDp = 0f
+        if (cfg.showRain && hrs.size > 1) {
+            val want = if (wet) 34f + 34f * plan("rain") else 18f
+            if (take(want)) rainDp = want
+        }
+        if (strips == 1 && exRows.size > 1 && take(stripDp)) strips = 2
+        // lo spazio che avanza: capsule complete, poi temperatura più grande, poi grafico più alto
+        fun grow(now: Float, to: Float): Float = if (now > 0 && to > now && free >= to - now) { free -= to - now; to } else now
+        val hoursFull = hoursDp > 0 && grow(hoursDp, fullDp(hourItems, hIs, hTs)).let { val ok = it > hoursDp; hoursDp = it; ok }
+        val daysFull = daysDp > 0 && grow(daysDp, fullDp(dayItems, dIs, dTs)).let { val ok = it > daysDp; daysDp = it; ok }
+        if (heroDp > 0) { val more = minOf(free * 0.5f, heroDp * 0.45f); heroDp += more; free -= more }
+        if (rainDp > 0 && wet) { val more = minOf(free * 0.6f, 50f); rainDp += more; free -= more }
+        val parts = listOf(hoursDp, daysDp, rainDp).count { it > 0 } + strips
+        val gap = dp(g + (free / (parts + 1)).coerceIn(0f, 10f))
+        free -= (gap / p.scale - g) * parts
+
         val zones = ArrayList<Pair<String, Float>>()
         var zoneStart = 0f
         fun closeZone(name: String, yPx: Float) {
@@ -484,334 +727,138 @@ object Widgets {
             if (end > zoneStart) { zones += name to (end - zoneStart); zoneStart = end }
         }
 
-        // --- piccolo (altezza sotto i 110 dp): una riga sola
-        if (hDp < 110) {
-            val ic = (h - pad * 2).coerceAtMost(dp(64f)).toInt()
-            cv.drawBitmap(icon(cur.code, cur.isDay, ic, s.iconSet, c), pad, (h - ic) / 2f, null)
-            var x = pad + ic + dp(10f)
-            val tSize = (hDp * 0.42f).coerceIn(22f, 44f)
-            val tp = p.heavy(tSize, c.ink)
-            val temp = fmt.temp(cur.temp)
-            val base = h / 2f + dp(tSize * 0.35f)
-            cv.drawText(temp, x, base, tp)
-            x += tp.measureText(temp) + dp(10f)
-            var avail = w - x - pad - refreshSpace
-            // dati extra a destra, se il widget è largo
-            val ex = extrasFor(ctx, cfg, place, f)
-            val exN = if (wDp >= 330) ((avail - dp(130f)) / dp(84f)).toInt().coerceIn(0, minOf(2, ex.size)) else 0
-            if (exN > 0) {
-                var ex0 = w - pad - refreshSpace - exN * dp(84f)
-                ex.take(exN).forEach { (iv, v) ->
-                    drawVector(cv, iv, ex0, h / 2f - dp(9f), dp(18f), c.accent.toArgb())
-                    cv.drawText(p.fit(p.text(12f, c.ink), v, dp(60f)), ex0 + dp(22f), h / 2f + dp(5f), p.text(12f, c.ink))
-                    ex0 += dp(84f)
-                }
-                avail -= exN * dp(84f)
-            }
-            if (avail > dp(60f)) {
-                val nameP = p.text(13f * cfg.size("name"), c.ink, true)
-                cv.drawText(p.fit(nameP, place.name, avail), x, base - dp(tSize * 0.45f), nameP)
-                val sub = conditionText(cur.code, cur.isDay)
-                val subP0 = p.text(12f * cfg.size("condition"), c.inkDim)
-                cv.drawText(p.fit(subP0, sub, avail), x, base, subP0)
-            }
-            if (cfg.showUpdated && refreshSpace > 0 && wDp >= 200) cv.drawText(updTxt, w - pad, h - dp(10f), p.text(10f, c.inkDim, align = Paint.Align.RIGHT))
-            return Rendered(p.bmp, listOf("main" to hDp.toFloat()))
+        // ---------------- nome e meteo attuale
+        // quello che resta centra il contenuto; con il nome in alto lo spazio va sotto il titolo
+        val slack = dp((free / 2).coerceAtLeast(0f))
+        var y = pad + if (titled) 0f else slack
+        if (titled) {
+            val np = p.heavy(nameSp * over("name"), c.ink)
+            val t = if (ov) place.name else p.shrink(np, place.name, right - pad, 13f)
+            cv.drawText(t, pad, y + dp(nameSp) * 0.9f, np)
+            y += dp(titleDp) + slack
         }
-
-        // ---------------- piano: cosa entra, in ordine di priorità
-        // meteo attuale → prossime ore → dati extra → pioggia → giorni
-        val ex = extrasFor(ctx, cfg, place, f)
-        // sovrapposizione accesa: lo spazio si divide come se tutto fosse al 100%, poi ogni elemento
-        // si disegna con la sua grandezza (può finire sopra gli altri, ma nessuna parte sparisce)
-        val ov = cfg.overlap
-        fun pl(key: String) = if (ov) 1f else cfg.size(key)
-        val sEx = cfg.size("extras"); val sRain = cfg.size("rain")
-        val sExP = pl("extras"); val sRainP = pl("rain")
-        // icona e temperatura hanno grandezze separate
-        val sIcon = cfg.size("currentIcon"); val sTemp = cfg.size("currentTemp")
-        val sIconP = pl("currentIcon"); val sTempP = pl("currentTemp"); val sMaxP = maxOf(sIconP, sTempP)
-        val hIs = cfg.size("hoursIcon"); val hTs = cfg.size("hoursText"); val dIs = cfg.size("daysIcon"); val dTs = cfg.size("daysText")
-        val hIsP = pl("hoursIcon"); val hTsP = pl("hoursText"); val dIsP = pl("daysIcon"); val dTsP = pl("daysText")
-        val sName = cfg.size("name"); val sNameP = pl("name")
-        val sCond = cfg.size("condition"); val sCondP = pl("condition")
-        val baseBlockDp = (if (hDp < 170) 52f else 64f) * sMaxP
-
-        // dati extra accanto a nome e temperatura: pillole tutte uguali, in colonne allineate a destra
-        val chH = dp(24f * sEx); val chGapV = dp(5f); val chGapH = dp(6f)
-        val chPaint = p.text(12f * sEx, c.ink); val chIc = dp(14f * sEx)
-        val chW = ex.map { dp(8f) + chIc + dp(5f) + chPaint.measureText(it.second) + dp(10f) }
-        val alertOn = cfg.showAlert && WidgetStore.alertLevel(ctx, place.id) > 0
-        val topRightEnd = w - pad - refreshSpace - (if (alertOn) dp(34f) else 0f)
-        val buttonsBottom = dp(40f) // fin dove arriva il disegno dei tasti in alto a destra (⟳ e allerta)
-        // caps = pillole per riga, offs = spostamento della riga (le righe non piene vanno al centro delle colonne)
-        class Grid(val left: Float, val colW: Float, val caps: List<Int>, val offs: List<Float>, val heightPx: Float)
-        fun grid(k: Int): Grid? {
-            val colW = chW.maxOrNull() ?: return null
-            val left = w - pad - (k * colW + (k - 1) * chGapH)
-            if (left - pad - dp(12f) < dp(150f)) return null // a sinistra serve spazio per nome, icona e temperatura
-            var k0 = 0
-            while (k0 < k && left + (k0 + 1) * colW + k0 * chGapH <= topRightEnd) k0++
-            val caps = ArrayList<Int>(); val offs = ArrayList<Float>()
-            var top = pad; var placed = 0
-            while (placed < ex.size) {
-                val under = top < buttonsBottom
-                val cap = minOf(if (under) k0 else k, ex.size - placed)
-                // solo la prima riga (quella accanto al tasto ⟳) va al centro delle colonne; le altre restano allineate
-                var off = if (caps.isEmpty() && cap in 1 until k) (k - cap) * (colW + chGapH) / 2 else 0f
-                if (left + off + cap * colW + (cap - 1) * chGapH > (if (under) topRightEnd else w - pad)) off = 0f
-                caps += cap; offs += off; placed += cap; top += chH + chGapV
-            }
-            if (caps.all { it == 0 }) return null
-            // per dividere lo spazio conta l'altezza al 100% se la sovrapposizione è accesa
-            val chHP = dp(24f * sExP)
-            return Grid(left, colW, caps, offs, caps.size * chHP + (caps.size - 1) * chGapV)
-        }
-        val gr = if (cfg.showCurrent && ex.isNotEmpty() && wDp >= 290) (minOf(ex.size, 4) downTo 1).firstNotNullOfOrNull { grid(it) } else null
-        val sideExtras = gr != null
-        // nome della città: cresce da solo fino quasi alla prima pillola (al massimo +40%), più lo slider "Nome città"
-        val updP = p.text(10f, if (busy) c.accent else c.inkDim)
-        val updShort = if (busy) "…" else fmt.time(upd)
-        // l'orario di aggiornamento sta in una riga sua, sopra il nome: non toglie più larghezza al nome
-        val updLineDp = if (cfg.showUpdated) 14f else 0f
-        val nameMax = if (gr != null) {
-            val firstRow = gr.caps.indexOfFirst { it > 0 }
-            (if (firstRow == 0) gr.left + gr.offs[0] - dp(10f) else gr.left - dp(12f)) - pad
-        } else w - pad * 2 - refreshSpace - (if (alertOn) dp(34f) else 0f)
-        val name16 = p.heavy(16f, c.ink).measureText(place.name).coerceAtLeast(1f)
-        val autoName = (16f * nameMax / name16).coerceIn(16f, 16f * 1.4f)
-        val nameSp = autoName * sName; val nameSpP = autoName * sNameP
-        val grow = nameSpP / 16f
-        val subSp = 12f * (1f + (nameSp / 16f - 1f) * 0.5f) * sCond; val subSpP = 12f * (1f + (grow - 1f) * 0.5f) * sCondP
-        val headerDp = updLineDp + nameSpP + (if (sideExtras) subSpP + 4f else 0f) + 8f
-        // il blocco icona + temperatura è alto almeno quanto le pillole a destra
-        var blockDp = when {
-            !cfg.showCurrent -> 0f
-            gr != null -> maxOf(baseBlockDp, gr.heightPx / p.scale - headerDp)
-            else -> baseBlockDp
-        }
-        var free = hDp - (pad / p.scale) - headerDp - (if (cfg.showCurrent) blockDp + 10f else 0f) - 6f
-        val hrs24 = f.hours.take(24)
-        val anyRain = hrs24.any { (it.precip.ok() && it.precip >= 0.1) || (it.precipProb.ok() && it.precipProb >= 20) }
-        // pillole: complete (con % e mm) o compatte; l'altezza dipende dalla grandezza di icone e testo
-        fun fullDp(isz: Float, ts: Float) = 22f * ts + 32f * isz + 16f * ts + 14f * ts + 12f * ts + 8f
-        fun smallDp(isz: Float, ts: Float) = 18f * ts + 24f * isz + 14f * ts + 6f
-        fun pillDp(isz: Float, ts: Float): Float = if (free >= fullDp(isz, ts) + 10f) fullDp(isz, ts) else if (free >= smallDp(isz, ts) + 10f) smallDp(isz, ts) else 0f
-        var hoursDp = 0f
-        if (cfg.showHours) {
-            hoursDp = pillDp(hIsP, hTsP)
-            if (hoursDp > 0) free -= hoursDp + 10f
-        }
-        var extrasRow = false
-        if (!sideExtras && ex.isNotEmpty() && free >= 26f * sExP + 12f) { extrasRow = true; free -= 26f * sExP + 12f }
-        var rainDp = 0f
-        if (cfg.showRain && hrs24.isNotEmpty()) {
-            val want = if (anyRain) 36f + 40f * sRainP else 30f
-            if (free >= want + 10f) { rainDp = want; free -= want + 10f }
-        }
-        var daysDp = 0f
-        if (cfg.showDays && f.days.isNotEmpty()) {
-            daysDp = pillDp(dIsP, dTsP)
-            if (daysDp > 0) free -= daysDp + 10f
-        }
-
-        // larghezza a disposizione di icona + temperatura
-        val tempStr = fmt.temp(cur.temp)
-        val leftW = if (gr != null) gr.left - pad - dp(12f) else w - pad * 2 - (if (wDp >= 240) dp(110f) else 0f)
-        // quanto è largo il blocco per ogni pixel di altezza (icona e testo crescono insieme)
-        val probeP = p.heavy(100f * sTempP / sMaxP * 1.18f, c.ink)
-        val widthPerPx = sIconP / sMaxP + probeP.measureText(tempStr) / dp(100f)
-        val maxBlockDp = ((leftW - dp(12f)) / widthPerPx / p.scale).coerceAtLeast(0f)
-        // lo spazio che avanza ingrandisce prima icona e temperatura, poi va tra le parti
-        if (cfg.showCurrent && free > 0 && blockDp < maxBlockDp) {
-            val more = minOf(free * 0.75f, baseBlockDp * 0.6f, maxBlockDp - blockDp)
-            if (more > 0) { blockDp += more; free -= more }
-        }
-        val parts = listOf(cfg.showCurrent, hoursDp > 0, extrasRow, rainDp > 0, daysDp > 0).count { it }
-        val gap = dp((free / (parts + 1)).coerceIn(0f, 16f))
-
-        // --- intestazione: piccola icona dell'ultimo aggiornamento, sopra il nome, e (se c'è posto) condizione
-        val headerTop = pad + gap / 2
-        var y = headerTop + dp(updLineDp) + dp(nameSpP)
-        val nameP = p.heavy(nameSp, c.ink)
-        // con la sovrapposizione il nome non viene tagliato
-        val nameTxt = if (ov) place.name else p.fit(nameP, place.name, nameMax.coerceAtLeast(dp(40f)))
-        cv.drawText(nameTxt, pad, y, nameP)
-        if (cfg.showUpdated) {
-            // piccola icona + orario sopra la località
-            drawVector(cv, if (busy) Icons.Filled.Sync else Icons.Filled.Update, pad, headerTop, dp(12f), (if (busy) c.accent else c.inkDim).toArgb())
-            cv.drawText(updShort, pad + dp(15f), headerTop + dp(10f), updP)
-        }
-        if (sideExtras) {
-            y += dp(subSpP + 4f)
-            val sub = conditionText(cur.code, cur.isDay)
-            val subP = p.text(subSp, c.inkDim)
-            cv.drawText(if (ov) sub else p.fit(subP, sub, leftW), pad, y, subP)
-        }
-        y += dp(8f) + gap
         if (cfg.showCurrent) {
-            val bh = dp(blockDp)
-            var icPx = bh * sIconP / sMaxP
-            var tsDp = blockDp * 1.18f * sTempP / sMaxP
-            val need = icPx + dp(12f) + p.heavy(tsDp, c.ink).measureText(tempStr)
-            if (need > leftW && need > 0) {
-                // non entra in larghezza: rimpiccioliscono entrambi nella stessa misura
-                val k = ((leftW - dp(12f)) / (need - dp(12f))).coerceIn(0.3f, 1f)
-                icPx *= k; tsDp *= k
+            val hh = dp(heroDp)
+            var ic = hh * plan("currentIcon") / sHero
+            val tp = p.heavy(heroDp * 0.95f * plan("currentTemp") / sHero, c.ink)
+            // a destra della temperatura servono almeno 96 dp per il testo
+            val room = if (narrow) w - pad * 2 else (if (titled) w - pad else right) - pad - dp(110f)
+            val need = ic * 0.92f + dp(8f) + tp.measureText(tempStr)
+            if (need > room) { val k = (room / need).coerceAtLeast(0.4f); ic *= k; tp.textSize *= k }
+            val tx = pad + ic * 0.92f + dp(8f)
+            val after = tx + tp.measureText(tempStr) + dp(14f)
+            tp.textSize *= over("currentTemp")
+            val mid = y + hh / 2
+            heroIcon(pad - ic * (over("currentIcon") - 1) / 2, mid, ic * over("currentIcon"))
+            cv.drawText(tempStr, tx, mid + tp.textSize * 0.36f, tp)
+            if (!narrow) {
+                val lines = ArrayList<Pair<String, Paint>>()
+                if (!titled) lines += place.name to p.heavy(nameSp * over("name"), c.ink)
+                lines += cond to p.text(condSp * over("condition"), if (titled) c.ink else c.inkDim, titled)
+                if (today != null) lines += range(p, today) to p.text(if (titled) 15f else 14f, c.ink, true)
+                if (titled && cur.feels.ok()) lines += "Percepita ${fmt.temp(cur.feels)}" to p.text(13f, c.inkDim)
+                drawLines(p, lines, after, mid, (if (titled) w - pad else right) - after)
             }
-            // sovrapposizione: si ingrandiscono dal centro del loro spazio, anche sopra gli altri
-            if (ov) { icPx *= sIcon; tsDp *= sTemp }
-            val tp = p.heavy(tsDp, c.ink)
-            val ic = icPx.toInt().coerceAtLeast(1)
-            cv.drawBitmap(icon(cur.code, cur.isDay, ic, s.iconSet, c), pad, y + (bh - ic) / 2f, null)
-            val r8 = android.graphics.Rect(); tp.getTextBounds("8", 0, 1, r8)
-            val tX = pad + ic + dp(12f)
-            cv.drawText(tempStr, tX, y + bh / 2f + r8.height() / 2f, tp)
-            if (gr != null) {
-                // pillole in colonne: tutte larghe uguali, partono dalla stessa riga verticale
-                var top = headerTop; var i = 0
-                gr.caps.forEachIndexed { row, cap ->
-                    for (j in 0 until cap) {
-                        val (iv, v) = ex[i++]
-                        val x = gr.left + gr.offs[row] + j * (gr.colW + chGapH)
-                        p.pill(x, top, x + gr.colW, top + chH, p.faded(c.card2))
-                        drawVector(cv, iv, x + dp(8f), top + (chH - chIc) / 2, chIc, c.accent.toArgb())
-                        cv.drawText(p.fit(chPaint, v, gr.colW - chIc - dp(21f)), x + dp(13f) + chIc, top + chH / 2 + chPaint.textSize * 0.35f, chPaint)
-                    }
-                    top += chH + chGapV
-                }
-            } else {
-                val tx = tX + tp.measureText(tempStr) + dp(14f)
-                val availR = w - tx - pad
-                if (availR > dp(70f)) {
-                    val condP = p.text(13f * sCond, c.inkDim)
-                    val cond = conditionText(cur.code, cur.isDay)
-                    val condTxt = if (ov) cond else p.fit(condP, cond, availR)
-                    val today = f.days.firstOrNull()
-                    if (today != null && blockDp >= 50f) {
-                        val mp = p.text(13f, c.ink, true)
-                        val mid = y + bh / 2f
-                        cv.drawText(p.fit(mp, "MAX ${fmt.temp(today.tMax)}", availR), tx, mid - dp(11f), mp)
-                        cv.drawText(p.fit(mp, "MIN ${fmt.temp(today.tMin)}", availR), tx, mid + dp(6f), mp)
-                        cv.drawText(condTxt, tx, mid + dp(22f), condP)
-                    } else cv.drawText(condTxt, tx, y + bh / 2f + condP.textSize * 0.35f, condP)
-                }
-            }
-            y += bh + dp(10f) + gap
-        }
-
-        // --- dati extra in riga (widget stretti)
-        fun extrasLine() {
-            var x = pad
-            val chH = dp(26f * sEx)
-            for ((iv, v) in ex) {
-                val tpe = p.text(12f * sEx, c.ink)
-                val isz = dp(15f * sEx)
-                val cw = dp(9f) + isz + dp(5f) + tpe.measureText(v) + dp(11f)
-                if (x + cw > w - pad) break
-                p.pill(x, y, x + cw, y + chH, p.faded(c.card2))
-                drawVector(cv, iv, x + dp(9f), y + (chH - isz) / 2, isz, c.accent.toArgb())
-                cv.drawText(v, x + dp(14f) + isz, y + chH / 2 + tpe.textSize * 0.35f, tpe)
-                x += cw + dp(6f)
-            }
-            y += dp(26f * sExP) + dp(12f) + gap
-        }
-        if (extrasRow) extrasLine()
-        closeZone("main", y - gap / 2)
-
-        // --- pillole (ore e giorni): etichetta, icona, temperatura, % e mm di pioggia
-        val rainBlue = Color(0xFF6CB8FF)
-        class PillItem(val label: String, val code: Int, val isDay: Boolean, val temp: String, val prob: Double, val mm: Double, val daily: Boolean = false)
-        fun pills(items: List<PillItem>, small: Boolean, highlightFirst: Boolean, isz: Float, ts: Float) {
-            val hh = dp(if (small) smallDp(isz, ts) else fullDp(isz, ts))
-            val colDp = (if (small) 46f else 52f) * maxOf(ts, isz * 0.85f, 1f)
-            val n = ((w - pad * 2) / dp(colDp)).toInt().coerceIn(3, 12).coerceAtMost(items.size)
-            if (n <= 0) return
-            val colW = (w - pad * 2) / n
-            items.take(n).forEachIndexed { i, item ->
-                val cx = pad + colW * i + colW / 2
-                val hl = highlightFirst && i == 0
-                val l = cx - colW / 2 + dp(2f); val r = cx + colW / 2 - dp(2f)
-                // i giorni hanno il colore del tempo previsto (oggi con il bordo), nelle ore è evidenziata solo la prima
-                val day = if (item.daily) dayColors(item.code, c.dark) else null
-                if (day != null) {
-                    p.box(l, y, r, y + hh, p.faded(day.first, 60), 16f)
-                    if (hl) p.box(l, y, r, y + hh, c.ink, 16f, stroke = true)
-                } else if (hl) p.box(l, y, r, y + hh, c.accentContainer, 16f)
-                val ink = day?.second ?: if (hl) c.onAccentContainer else c.ink
-                val strong = day != null || hl
-                var yy = y + dp((if (small) 14f else 16f) * ts)
-                cv.drawText(item.label, cx, yy, p.text(11f * ts, if (strong) ink else c.inkDim, strong, Paint.Align.CENTER))
-                yy += dp(4f * ts)
-                val hi = dp((if (small) 24f else 32f) * isz).toInt()
-                cv.drawBitmap(icon(item.code, item.isDay, hi, s.iconSet, c), cx - hi / 2f, yy, null)
-                yy += hi + dp((if (small) 13f else 15f) * ts)
-                cv.drawText(item.temp, cx, yy, p.heavy(14f * ts, ink, Paint.Align.CENTER))
-                if (!small) {
-                    yy += dp(14f * ts)
-                    if (item.prob.ok() && item.prob >= 1) cv.drawText("${item.prob.roundToInt()}%", cx, yy, p.text(10f * ts, if (strong) ink else c.accent, true, Paint.Align.CENTER))
-                    yy += dp(12f * ts)
-                    if ((item.mm.ok() && item.mm >= 0.05) || (item.prob.ok() && item.prob >= 1)) cv.drawText(p.fit(p.text(10f * ts, rainBlue, true), fmt.rain(item.mm.orZero()), colW - dp(4f)), cx, yy, p.text(10f * ts, if (day != null) ink else rainBlue, true, Paint.Align.CENTER))
-                }
+            y += hh
+            if (narrow) {
+                val cp = p.text(condSp * over("condition"), c.inkDim)
+                cv.drawText(p.shrink(cp, cond, w - pad * 2, 10f), pad, y + dp(condSp + 2f), cp)
+                if (today != null) cv.drawText(range(p, today), pad, y + dp(condSp + 20f), p.text(14f, c.ink, true))
+                y += dp(underDp)
             }
         }
 
-        // --- prossime ore
+        // ---------------- dati extra
+        for (r in 0 until strips) {
+            val row = exRows[r]
+            y += gap
+            val k = over("extras"); val sh = dp(stripDp)
+            p.pill(pad, y, w - pad, y + sh, p.faded(c.card2.copy(alpha = 0.75f)))
+            val ep = p.text(13f * sEx * k, c.ink, true); val isz = dp(16f * sEx * k)
+            val slot = (w - pad * 2 - dp(12f)) / row.size
+            row.forEachIndexed { i, (iv, v) ->
+                val txt = p.fit(ep, v, slot - isz - dp(7f))
+                val x0 = pad + dp(6f) + slot * i + (slot - isz - dp(5f) - ep.measureText(txt)) / 2
+                drawVector(cv, iv, x0, y + (sh - isz) / 2, isz, c.accent.toArgb())
+                cv.drawText(txt, x0 + isz + dp(5f), y + sh / 2 + ep.textSize * 0.36f, ep)
+            }
+            y += sh
+        }
+        closeZone("main", y + gap / 2)
+
+        // stessa grafica della Home: fondo col colore del tempo, la prima con il bordo
+        fun pills(items: List<Item>, full: Boolean, heightDp: Float, isz0: Float, ts0: Float, isz: Float, ts: Float) {
+            val sp5 = dp(5f)
+            val colW = (w - pad * 2 - sp5 * (items.size - 1)) / items.size
+            val inner = colW - dp(4f)
+            items.forEachIndexed { i, item ->
+                val l = pad + (colW + sp5) * i; val cx = l + colW / 2
+                val (bg, ink) = dayColors(item.code, c.dark, item.isDay)
+                p.box(l, y, l + colW, y + dp(heightDp), p.faded(bg, 60), if (full) 18f else 15f)
+                if (i == 0) p.box(l + dp(1f), y + dp(1f), l + colW - dp(1f), y + dp(heightDp) - dp(1f), c.ink, if (full) 17f else 14f, stroke = true)
+                fun line(t: String, base: Float, paint: Paint) = cv.drawText(p.shrink(paint, t, inner, 8f), cx, base, paint)
+                var yy = y + dp((if (full) 9f else 7f) + 10f * ts0)
+                line(item.label, yy, p.text(12f * ts, ink, true, Paint.Align.CENTER).apply { clearShadowLayer() })
+                yy += dp(if (full) 5f else 4f)
+                val box = dp((if (full) 28f else 24f) * isz0); val ipx = dp((if (full) 28f else 24f) * isz)
+                cv.drawBitmap(icon(item.code, item.isDay, ipx.toInt(), s.iconSet, c, pillAccent(ink) ?: c.accent, isLightPill(bg)), cx - ipx / 2, yy + (box - ipx) / 2, null)
+                yy += box + dp((if (full) 5f else 4f) + (if (full) 12.5f else 10.5f) * ts0)
+                val tp = p.heavy((if (full) 17f else 15f) * ts, ink, Paint.Align.CENTER).apply { clearShadowLayer() }
+                if (!full && item.min != null) {
+                    // compatta: massima grande e minima piccola sulla stessa riga
+                    val mp = p.text(11f * ts, ink.copy(alpha = 0.85f)).apply { clearShadowLayer() }
+                    tp.textAlign = Paint.Align.LEFT
+                    var tot = tp.measureText(item.temp) + dp(1f) + mp.measureText(item.min)
+                    if (tot > inner) { val k = inner / tot; tp.textSize *= k; mp.textSize *= k; tot = inner }
+                    cv.drawText(item.temp, cx - tot / 2, yy, tp)
+                    cv.drawText(item.min, cx + tot / 2 - mp.measureText(item.min), yy, mp)
+                } else line(item.temp, yy, tp)
+                if (full) (listOfNotNull(item.min) + item.details).forEach { t ->
+                    yy += dp(15f * ts0)
+                    line(t, yy, p.text(12f * ts, ink.copy(alpha = 0.9f), align = Paint.Align.CENTER).apply { clearShadowLayer() })
+                }
+            }
+        }
         if (hoursDp > 0) {
-            pills(f.hours.take(12).mapIndexed { i, hr ->
-                PillItem(if (i == 0) "Ora" else fmt.hourLabel(hr.time), hr.code, hr.isDay, fmt.temp(if (i == 0) cur.temp else hr.temp), hr.precipProb, hr.precip)
-            }, hoursDp < fullDp(hIsP, hTsP) - 0.5f, true, hIs, hTs)
-            y += dp(hoursDp) + dp(10f) + gap
-            closeZone("hours", y - gap / 2)
+            y += gap
+            pills(hourItems, hoursFull, hoursDp, hIs, hTs, hIs * over("hoursIcon"), hTs * over("hoursText"))
+            y += dp(hoursDp)
+            closeZone("hours", y + gap / 2)
         }
 
-        // --- grafico della pioggia (prossime ore)
+        // ---------------- pioggia delle prossime 24 ore
         if (rainDp > 0) {
-            val hrs = hrs24
-            if (!anyRain) {
-                drawVector(cv, Icons.Filled.WaterDrop, pad, y + dp(4f), dp(16f), c.accent.toArgb())
-                cv.drawText("Niente pioggia nelle prossime 24 ore", pad + dp(22f), y + dp(17f), p.text(12f, c.inkDim))
+            y += gap
+            val info = rainSentence(f, fmt, 24)
+            val water = if (c.dark) Color(0xFF8CC4FF) else Color(0xFF1565C0)
+            if (!wet) {
+                drawVector(cv, Icons.Filled.WaterDrop, pad, y + dp(1f), dp(16f), water.toArgb())
+                val dp12 = p.text(13f, c.inkDim)
+                cv.drawText(p.shrink(dp12, info, w - pad * 2 - dp(22f), 9f), pad + dp(22f), y + dp(14f), dp12)
             } else {
-                val total = hrs.totalRain()
-                cv.drawText("Pioggia prossime ${hrs.size} ore", pad, y + dp(13f), p.text(12f, c.ink, true))
-                cv.drawText(fmt.rain(total), w - pad, y + dp(13f), p.text(12f, c.accent, true, Paint.Align.RIGHT))
-                val top = y + dp(20f); val bottom = y + dp(20f + 40f * sRain)
-                val maxMm = hrs.rainScale()
-                val hasProb = hrs.any { it.precipProb.ok() }
-                val bw = (w - pad * 2) / hrs.size
-                val probP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.accent.copy(alpha = 0.18f).toArgb() }
-                val mmP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.accent.toArgb() }
-                hrs.forEachIndexed { i, hr ->
-                    val x0 = pad + bw * i + bw * 0.15f; val x1 = pad + bw * (i + 1) - bw * 0.15f
-                    if (hasProb && hr.precipProb.ok() && hr.precipProb > 0) {
-                        val ph = ((hr.precipProb / 100.0) * (bottom - top)).toFloat()
-                        cv.drawRoundRect(RectF(x0, bottom - ph, x1, bottom), dp(2f), dp(2f), probP)
-                    }
-                    val v = hr.precip.orZero()
-                    if (v > 0) {
-                        val bh = (v / maxMm * (bottom - top)).toFloat().coerceAtLeast(dp(2f))
-                        cv.drawRoundRect(RectF(x0, bottom - bh, x1, bottom), dp(2f), dp(2f), mmP)
-                    }
-                }
-                for (i in listOf(0, hrs.size / 2, hrs.size - 1)) {
-                    val al = when (i) { 0 -> Paint.Align.LEFT; hrs.size - 1 -> Paint.Align.RIGHT; else -> Paint.Align.CENTER }
-                    val x = when (i) { 0 -> pad; hrs.size - 1 -> w - pad; else -> pad + bw * i + bw / 2 }
-                    cv.drawText(if (i == 0) "Ora" else fmt.hourLabel(hrs[i].time), x, bottom + dp(13f), p.text(10f, c.inkDim, align = al))
+                val tot = p.text(13f, water, true, Paint.Align.RIGHT)
+                val totTxt = fmt.rain(hrs.totalRain())
+                cv.drawText(totTxt, w - pad, y + dp(12f), tot)
+                val tt = p.text(13f, c.ink, true)
+                cv.drawText(p.shrink(tt, info, w - pad * 2 - tot.measureText(totTxt) - dp(10f), 9f), pad, y + dp(12f), tt)
+                val bottom = y + dp(rainDp - 16f)
+                val top = bottom - (bottom - y - dp(19f)) * over("rain")
+                rainBars(p, hrs, pad, w - pad, top, bottom)
+                val lab = p.text(11f, c.inkDim, align = Paint.Align.CENTER)
+                val slot = (w - pad * 2) / hrs.size
+                val step = if (wDp >= 300) 4 else 8
+                for (i in hrs.indices step step) {
+                    lab.textAlign = if (i == 0) Paint.Align.LEFT else Paint.Align.CENTER
+                    cv.drawText(if (i == 0) "Ora" else fmt.hourLabel(hrs[i].time), if (i == 0) pad else pad + slot * i + slot / 2, bottom + dp(14f), lab)
                 }
             }
-            y += dp(rainDp) + dp(10f) + gap
-            closeZone("rain", y - gap / 2)
+            y += dp(rainDp)
+            closeZone("rain", y + gap / 2)
         }
-
-        // --- prossimi giorni (pillole come le ore)
         if (daysDp > 0) {
-            val todayDate = f.localNow.toLocalDate()
-            pills(f.days.take(12).map { d ->
-                val name = if (d.date == todayDate) "Oggi"
-                    else shortDay(d.date)
-                PillItem(name, d.code, true, fmt.temp(d.tMax), d.precipProb, d.precipSum, daily = true)
-            }, daysDp < fullDp(dIsP, dTsP) - 0.5f, f.days.firstOrNull()?.date == todayDate, dIs, dTs)
-            y += dp(daysDp) + dp(10f)
+            y += gap
+            pills(dayItems, daysFull, daysDp, dIs, dTs, dIs * over("daysIcon"), dTs * over("daysText"))
+            y += dp(daysDp)
             closeZone("days", h.toFloat())
         }
         // l'ultima zona arriva fino in fondo
@@ -822,12 +869,24 @@ object Widgets {
         return Rendered(p.bmp, zones)
     }
 
+    /** Righe di testo una sotto l'altra, centrate in altezza su [mid]; quelle lunghe si rimpiccioliscono. */
+    private fun drawLines(p: Pen, lines: List<Pair<String, Paint>>, x: Float, mid: Float, maxW: Float) {
+        val txt = lines.map { (t, paint) -> p.shrink(paint, t, maxW, 11f) }
+        val between = p.dp(5f)
+        val heights = lines.map { it.second.textSize * 0.86f }
+        var y = mid - (heights.sum() + between * (lines.size - 1)) / 2
+        lines.forEachIndexed { i, (_, paint) ->
+            p.cv.drawText(txt[i], x, y + heights[i] * 0.9f, paint)
+            y += heights[i] + between
+        }
+    }
+
     /** Valori dei dati extra scelti: (icona, testo). */
-    private fun extrasFor(ctx: Context, cfg: WidgetCfg, place: Place, f: Forecast): List<Pair<ImageVector, String>> {
-        val fmt = Fmt(Prefs.loadSettings(ctx, withKeys = false))
+    private fun extrasFor(p: Pen, place: Place, f: Forecast): List<Pair<ImageVector, String>> {
+        val fmt = p.fmt
         val cur = f.current
         val today = f.days.firstOrNull()
-        return cfg.extras.mapNotNull { e ->
+        return p.cfg.extras.mapNotNull { e ->
             when (e) {
                 "wind" -> Icons.Filled.Air to fmt.wind(cur.windSpeed)
                 "humidity" -> Icons.Filled.WaterDrop to (if (cur.humidity.ok()) "${cur.humidity.roundToInt()}%" else "—")
@@ -844,7 +903,7 @@ object Widgets {
                     Icons.Filled.WbTwilight to txt
                 }
                 "air" -> {
-                    val a = WidgetStore.air(ctx, place.id)
+                    val a = WidgetStore.air(p.ctx, place.id)
                     Icons.Filled.Eco to (if (a.ok()) "AQI ${a.roundToInt()}" else "AQI —")
                 }
                 "pressure" -> Icons.Filled.Speed to fmt.pressure(cur.pressure)
@@ -855,76 +914,139 @@ object Widgets {
 
     // ------------------------------------------------------------------ grafico pioggia
 
-    /** Probabilità di pioggia (area) e millimetri (barre) nelle prossime ore: più è largo, più ore. */
-    private fun drawRainWidget(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
-        val c = p.c; val cv = p.cv; val w = p.w; val h = p.h
+    /** La cosa più utile sulla pioggia, in una frase: quando arriva, quando smette o quando torna. */
+    private fun rainSentence(f: Forecast, fmt: Fmt, n: Int): String {
+        val hrs = f.hours.take(n)
+        fun wet(h: Hour) = h.precip.orZero() >= 0.2
+        fun day(h: Hour) = if (h.time.toLocalDate() == f.localNow.toLocalDate()) "" else if (h.time.toLocalDate() == f.localNow.toLocalDate().plusDays(1)) "domani " else shortDay(h.time.toLocalDate()).lowercase() + " "
+        fun at(h: Hour) = day(h) + fmt.hourLabel(h.time)
+        val start = hrs.firstOrNull { wet(it) }
+        if (start == null) {
+            val max = hrs.maxRainProb() ?: 0.0
+            if (max >= 20) return "Possibile pioggia · max ${max.roundToInt()}%"
+            val next = f.hours.drop(n).firstOrNull { wet(it) } ?: return "Niente pioggia in arrivo"
+            return "Niente pioggia fino a ${at(next)}"
+        }
+        if (start === hrs.first()) {
+            val stop = f.hours.firstOrNull { !wet(it) } ?: return "Pioggia continua"
+            return "Pioggia fino alle ${at(stop)}".replace("alle domani ", "a domani ")
+        }
+        return "Pioggia dalle ${at(start)}".replace("dalle domani ", "da domani ")
+    }
+
+    /** Colonnine: chiare = probabilità, piene = millimetri. */
+    private fun rainBars(p: Pen, hrs: List<Hour>, left: Float, right: Float, top: Float, bottom: Float) {
+        val dark = p.c.dark
+        val probP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = (if (dark) 0x3D8CC4FF else 0x331565C0) }
+        val mmP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF000000.toInt()
+            shader = android.graphics.LinearGradient(0f, top, 0f, bottom, if (dark) 0xFF9CD0FF.toInt() else 0xFF1565C0.toInt(),
+                if (dark) 0xFF4A95EE.toInt() else 0xFF3E97F0.toInt(), android.graphics.Shader.TileMode.CLAMP)
+        }
+        val slot = (right - left) / hrs.size
+        val maxMm = hrs.rainScale()
+        val rad = minOf(slot * 0.35f, p.dp(4f))
+        hrs.forEachIndexed { i, x ->
+            val l = left + slot * i + slot * 0.12f; val r = l + slot * 0.76f
+            val pr = (x.precipProb.orZero() / 100 * (bottom - top)).toFloat().coerceAtLeast(p.dp(2f))
+            p.cv.drawRoundRect(RectF(l, bottom - pr, r, bottom), rad, rad, probP)
+            val v = x.precip.orZero()
+            if (v >= 0.05) p.cv.drawRoundRect(RectF(l, bottom - (v / maxMm * (bottom - top)).toFloat().coerceAtLeast(p.dp(3f)), r, bottom), rad, rad, mmP)
+        }
+    }
+
+    /** Pioggia nelle prossime ore: la frase, il totale e il grafico; più è largo, più ore mostra. */
+    private fun drawRainWidget(p: Pen, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Bitmap {
+        val c = p.c; val cv = p.cv; val w = p.w; val h = p.h; val fmt = p.fmt
         fun dp(v: Float) = p.dp(v)
         p.background()
         val pad = dp(14f)
-        val probCol = Color(0xFF64B5F6); val mmCol = Color(0xFF1E88E5)
-        if (place == null || f == null) {
-            cv.drawText(if (busy) "Aggiornamento…" else "Pioggia: tocca ⟳", pad, pad + dp(16f), p.text(13f, c.ink, true))
+        if (place == null || f == null || f.hours.size < 2) {
+            val tp = p.text(14f, c.ink, true)
+            cv.drawText(p.shrink(tp, if (busy) "Aggiornamento…" else "Pioggia: tocca il tasto in alto", w - pad * 2 - dp(76f), 9f), pad, h / 2f + dp(5f), tp)
             return p.bmp
         }
-        val n = ((wDp - 60) / 13).coerceIn(6, 24)
+        val water = if (c.dark) Color(0xFF8CC4FF) else Color(0xFF1565C0)
+        val buttons = if (wDp >= 140 && hDp >= 56) dp(76f) else 0f // ⟳ e ingranaggio
+        val low = hDp < 120
+        // basso: testo a sinistra e grafico a destra; altrimenti testo sopra e grafico sotto
+        val side = if (low && wDp >= 260) (w * 0.4f) else 0f
+        val left = pad + side
+        val n = (((w - pad - left) / p.scale) / 12f).toInt().coerceIn(6, 24)
         val hrs = f.hours.take(n)
         val total = hrs.totalRain()
         val maxProb = hrs.maxRainProb()
-        val rightSpace = if (wDp >= 140) dp(72f) else 0f
-        val title = if (wDp >= 260) "Pioggia · ${place.name}" else "Pioggia"
-        cv.drawText(p.fit(p.heavy(15f, c.ink), title, w - pad * 2 - rightSpace), pad, pad + dp(14f), p.heavy(15f, c.ink))
-        val sub = fmt2(p.fmt, total) + (maxProb?.let { " · max ${it.roundToInt()}%" } ?: "")
-        cv.drawText(p.fit(p.text(11f, c.inkDim), sub, w - pad * 2 - rightSpace), pad, pad + dp(30f), p.text(11f, c.inkDim))
-        val axisW = dp(34f)
-        val left = pad + axisW; val right = w - pad
-        val top = pad + dp(44f); val bottom = h - pad - dp(16f)
-        if (bottom - top < dp(24f) || hrs.size < 2) return p.bmp
-        p.box(pad * 0.5f, top - dp(8f), w - pad * 0.5f, h - pad * 0.4f, p.faded(c.card2.copy(alpha = 0.6f), 0), 16f)
-        val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.outline.toArgb(); strokeWidth = dp(1f) }
-        listOf(0f, 0.5f, 1f).forEachIndexed { i, fr ->
-            val yy = top + (bottom - top) * fr
-            cv.drawLine(left, yy, right, yy, grid)
-            cv.drawText(listOf("100%", "50%", "0%")[i], left - dp(6f), yy + dp(4f), p.text(10f, probCol, align = Paint.Align.RIGHT))
-        }
-        val slot = (right - left) / hrs.size
-        // area della probabilità
-        val path = Path(); val line = Path()
-        hrs.forEachIndexed { i, x ->
-            val pr = x.precipProb.orZero()
-            val px = left + slot * i + slot / 2
-            val py = (bottom - (bottom - top) * pr / 100.0).toFloat()
-            if (i == 0) { path.moveTo(px, bottom); path.lineTo(px, py); line.moveTo(px, py) } else { path.lineTo(px, py); line.lineTo(px, py) }
-            if (i == hrs.lastIndex) { path.lineTo(px, bottom); path.close() }
-        }
-        cv.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = probCol.copy(alpha = 0.4f).toArgb() })
-        cv.drawPath(line, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = probCol.toArgb(); style = Paint.Style.STROKE; strokeWidth = dp(2f); strokeJoin = Paint.Join.ROUND })
-        // barre dei millimetri
-        val maxMm = hrs.rainScale()
-        val bar = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = mmCol.toArgb() }
-        hrs.forEachIndexed { i, x ->
-            val v = x.precip.orZero()
-            if (v > 0) {
-                val bh = ((v / maxMm) * (bottom - top)).toFloat().coerceAtLeast(dp(2f))
-                val x0 = left + slot * i + slot * 0.22f
-                cv.drawRoundRect(RectF(x0, bottom - bh, x0 + slot * 0.56f, bottom), dp(2f), dp(2f), bar)
+        val wet = total >= 0.1 || (maxProb ?: 0.0) >= 20
+        val say = rainSentence(f, fmt, n)
+        val nums = (if (total >= 0.1) fmt.rain(total) else "0 mm") + (maxProb?.let { " · ${it.roundToInt()}%" } ?: "")
+
+        fun hourLabels(x0: Float, base: Float) {
+            val slot = (w - pad - x0) / hrs.size
+            val step = when { hrs.size > 16 -> 4; hrs.size > 8 -> 3; else -> 2 }
+            val lab = p.text(11f, c.inkDim)
+            for (i in hrs.indices step step) {
+                lab.textAlign = if (i == 0) Paint.Align.LEFT else Paint.Align.CENTER
+                val t = if (i == 0) "Ora" else fmt.hourLabel(hrs[i].time)
+                val x = if (i == 0) x0 else x0 + slot * i + slot / 2
+                if (i > 0 && x + lab.measureText(t) / 2 > w - dp(4f)) break
+                cv.drawText(t, x, base, lab)
             }
         }
-        // ore
-        val step = when { hrs.size > 16 -> 4; hrs.size > 8 -> 3; else -> 2 }
-        for (i in hrs.indices step step) {
-            val px = left + slot * i + slot / 2
-            cv.drawText(if (i == 0) "Ora" else p.fmt.hourLabel(hrs[i].time), px, bottom + dp(13f), p.text(10f, c.inkDim, align = Paint.Align.CENTER))
+        if (low) {
+            val textW = if (side > 0) side - dp(10f) else w - pad * 2 - buttons
+            val lines = arrayListOf(place.name to p.heavy(15f, c.ink), say to p.text(13f, c.inkDim))
+            if (hDp >= 74) lines += nums to p.text(14f, water, true)
+            // la frase può andare su due righe
+            if (side > 0 && lines[1].second.measureText(say) > textW) {
+                val words = say.split(' '); var k = words.size
+                while (k > 1 && lines[1].second.measureText(words.take(k).joinToString(" ")) > textW) k--
+                lines[1] = words.take(k).joinToString(" ") to lines[1].second
+                if (k < words.size) lines.add(2, words.drop(k).joinToString(" ") to p.text(13f, c.inkDim))
+            }
+            drawLines(p, lines, pad, h / 2f, textW)
+            if (side > 0) {
+                val bottom = h - dp(24f)
+                rainBars(p, hrs, left, w - pad, minOf(dp(42f), bottom - dp(18f)), bottom)
+                hourLabels(left, h - dp(9f))
+            }
+            return p.bmp
         }
+        val np = p.heavy(16f, c.ink)
+        cv.drawText(p.shrink(np, place.name, w - pad * 2 - buttons, 12f), pad, pad + dp(15f), np)
+        if (!wet) {
+            // asciutto: niente grafico vuoto
+            val mid = (h + dp(34f)) / 2
+            val ic = minOf(dp(46f), h * 0.24f)
+            drawVector(cv, Icons.Filled.WbSunny, (w - ic) / 2, mid - ic - dp(2f), ic, Color(0xFFF5A623).toArgb())
+            val tp = p.text(15f, c.ink, true, Paint.Align.CENTER)
+            cv.drawText(p.shrink(tp, say, w - pad * 2, 10f), w / 2f, mid + dp(20f), tp)
+            return p.bmp
+        }
+        val wide = wDp >= 260
+        val sp = p.text(13f, c.inkDim); val tot = p.text(14f, water, true)
+        val top: Float
+        if (wide) {
+            cv.drawText(p.shrink(sp, say, w - pad * 2 - buttons, 10f), pad, pad + dp(33f), sp)
+            tot.textAlign = Paint.Align.RIGHT
+            cv.drawText(nums, w - pad, pad + dp(43f), tot)
+            top = pad + dp(52f)
+        } else {
+            cv.drawText(p.shrink(sp, say, w - pad * 2, 10f), pad, pad + dp(37f), sp)
+            cv.drawText(p.shrink(tot, nums, w - pad * 2, 10f), pad, pad + dp(55f), tot)
+            top = pad + dp(64f)
+        }
+        val bottom = h - pad - dp(15f)
+        if (bottom - top < dp(20f)) return p.bmp
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = c.ink.copy(alpha = 0.10f).toArgb(); strokeWidth = dp(1f) }
+        listOf(0f, 0.5f, 1f).forEach { val yy = top + (bottom - top) * it; cv.drawLine(pad, yy, w - pad, yy, line) }
+        rainBars(p, hrs, pad, w - pad, top, bottom)
+        hourLabels(pad, bottom + dp(14f))
         return p.bmp
     }
 
-    private fun fmt2(fmt: Fmt, mm: Double) = if (mm < 0.05) "Niente pioggia" else fmt.rain(mm)
-
     // ------------------------------------------------------------------ mini 1×1
 
-    private fun drawMini(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, f: Forecast?): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp, f?.current)
+    private fun drawMini(p: Pen, wDp: Int, hDp: Int, f: Forecast?): Bitmap {
         val c = p.c
         p.background()
         val side = minOf(p.w, p.h).toFloat()
@@ -932,14 +1054,14 @@ object Widgets {
             p.cv.drawText("—", p.w / 2f, p.h / 2f + p.dp(8f), p.text(22f, c.ink, true, Paint.Align.CENTER))
             return p.bmp
         }
-        val ic = (side * 0.44f).toInt()
-        val tSize = (minOf(wDp, hDp) * 0.28f).coerceIn(13f, 46f)
+        val ic = (side * 0.48f).toInt()
+        val tSize = (minOf(wDp, hDp) * 0.29f).coerceIn(13f, 46f)
         val today = f.days.firstOrNull()?.takeIf { minOf(wDp, hDp) >= 90 }
         val total = ic + p.dp(tSize) + (if (today != null) p.dp(15f) else 0f)
         val top = (p.h - total) / 2f
         p.cv.drawBitmap(icon(f.current.code, f.current.isDay, ic, p.s.iconSet, c), (p.w - ic) / 2f, top, null)
         p.cv.drawText(p.fmt.temp(f.current.temp), p.w / 2f, top + ic + p.dp(tSize * 0.92f), p.heavy(tSize, c.ink, Paint.Align.CENTER))
-        if (today != null) p.cv.drawText("${p.fmt.temp(today.tMax)} / ${p.fmt.temp(today.tMin)}", p.w / 2f, top + ic + p.dp(tSize + 13f), p.text(11f, c.inkDim, true, Paint.Align.CENTER))
+        if (today != null) p.cv.drawText(range(p, today), p.w / 2f, top + ic + p.dp(tSize + if (minOf(wDp, hDp) >= 130) 18f else 13f), p.text(if (minOf(wDp, hDp) >= 130) 14f else 11f, c.inkDim, true, Paint.Align.CENTER))
         return p.bmp
     }
 
@@ -948,8 +1070,8 @@ object Widgets {
     private val darkMap = ColorMatrixColorFilter(DarkMapMatrix)
 
     /** Mappa centrata sulla località con l'ultima immagine del radar. Più è grande, più zona mostra. */
-    private fun drawRadar(ctx: Context, cfg: WidgetCfg, wDp: Int, hDp: Int, place: Place?, busy: Boolean): Bitmap {
-        val p = Pen(ctx, cfg, wDp, hDp, place?.let { ForecastStore.load(ctx, it.id)?.current })
+    private fun drawRadar(p: Pen, wDp: Int, hDp: Int, place: Place?, busy: Boolean): Bitmap {
+        val ctx = p.ctx; val cfg = p.cfg
         val c = p.c; val cv = p.cv; val w = p.w; val h = p.h
         val clip = Path().apply { addRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), p.dp(cfg.corner.toFloat()), p.dp(cfg.corner.toFloat()), Path.Direction.CW) }
         cv.save()

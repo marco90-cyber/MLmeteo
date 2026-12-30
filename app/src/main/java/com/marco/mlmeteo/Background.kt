@@ -81,8 +81,9 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
     }
 
     override suspend fun doWork(): Result {
-        if (!running.tryLock()) return Result.success()
-        try { return update() } finally { running.unlock() }
+        // il tasto ⟳ aspetta il suo turno: se rinunciasse, il widget resterebbe fermo su "Aggiornamento…"
+        if (inputData.getBoolean("wait", false)) running.lock() else if (!running.tryLock()) return Result.success()
+        try { return update() } finally { running.unlock(); Widgets.refreshDone(applicationContext) }
     }
 
     private suspend fun update(): Result {

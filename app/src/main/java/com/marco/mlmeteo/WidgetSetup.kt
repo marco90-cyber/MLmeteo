@@ -114,9 +114,9 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
     val real = remember { Widgets.sizeDp(ctx, AppWidgetManager.getInstance(ctx), id, kind) }
     var previewSize by remember { mutableStateOf("real") }
     val size = when (previewSize) {
-        "4x1" -> 320 to 90
-        "4x2" -> 320 to 190
-        "4x4" -> 320 to 400
+        "4x1" -> 350 to 90
+        "4x2" -> 350 to 190
+        "4x4" -> 350 to 400
         else -> real
     }
     BackHandler { if (step > 0) step-- else onCancel() }
@@ -134,8 +134,9 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
             }
         }
         // --- anteprima dal vivo (su uno sfondo finto, così si vede la trasparenza)
-        val place = Widgets.placeFor(ctx, id, cfg)
-        val bmp = remember(cfg, size, place?.id) { Widgets.render(ctx, kind, cfg, place, size.first, size.second).bitmap.asImageBitmap() }
+        val env = remember { WidgetEnv(ctx) } // dati letti una volta sola: i cursori scorrono fluidi
+        val place = env.place(cfg)
+        val bmp = remember(cfg, size, place?.id) { Widgets.render(env, kind, cfg, place, size.first, size.second).bitmap.asImageBitmap() }
         Box(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(Round.l)
                 .background(Brush.linearGradient(listOf(c.accent.copy(alpha = 0.55f), Color(0xFF3A6073), Color(0xFF16222A))))
@@ -151,7 +152,7 @@ private fun WidgetWizard(id: Int, kind: WidgetKind, start: WidgetCfg, onDone: (W
                 Segmented(listOf("real" to "Attuale", "4x1" to "4×1", "4x2" to "4×2", "4x4" to "4×4"), previewSize) { previewSize = it }
             }
         }
-        Text("Se non c'è spazio, le parti in fondo si nascondono: allarga il widget per vederle.",
+        Text("Se non c'è spazio alcune parti si nascondono: allarga il widget per vederle.",
             color = c.inkDim, fontSize = TextSize.xs, modifier = Modifier.padding(horizontal = 20.dp))
         // indicatore dei passaggi
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
@@ -219,9 +220,9 @@ private fun PlaceStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
 
 @Composable
 private fun ContentStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
-    Hint("Le parti vengono disegnate dall'alto in questo ordine, finché c'è spazio.")
+    Hint("Il widget sceglie da solo la disposizione migliore. Se lo spazio non basta, si nascondono prima il grafico pioggia, poi i giorni, i dati extra e le ore.")
     Group {
-        SwitchRow("Meteo attuale", "Icona grande, temperatura, massima e minima", checked = cfg.showCurrent) { set(cfg.copy(showCurrent = it)) }
+        SwitchRow("Meteo attuale", "Icona, temperatura, tempo, massima e minima", checked = cfg.showCurrent) { set(cfg.copy(showCurrent = it)) }
         Divider()
         SwitchRow("Prossime ore", "Icona e temperatura ora per ora", checked = cfg.showHours) { set(cfg.copy(showHours = it)) }
         Divider()
@@ -232,14 +233,14 @@ private fun ContentStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
     Group {
         SwitchRow("Pallino allerta", "Giallo, arancione o rosso quando c'è un'allerta", checked = cfg.showAlert) { set(cfg.copy(showAlert = it)) }
         Divider()
-        SwitchRow("Ultimo aggiornamento", "Piccola icona con l'orario accanto al nome", checked = cfg.showUpdated) { set(cfg.copy(showUpdated = it)) }
+        SwitchRow("Ultimo aggiornamento", "Orario sotto il tasto ⟳: diventa rosso se i dati hanno più di 3 ore", checked = cfg.showUpdated) { set(cfg.copy(showUpdated = it)) }
     }
 }
 
 @Composable
 private fun ExtrasStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
     val c = LocalAppColors.current
-    Hint("Scegli quelli che vuoi: compaiono come pillole larghe quanto il testo, accanto al nome e alla temperatura. Ne entrano tanti quanti ci stanno; ingrandendoli o rimpicciolendoli (passo Grandezza) cambia anche quanti ne entrano.")
+    Hint("Scegli quelli che vuoi: compaiono in una striscia sotto la temperatura (due se c'è spazio). Ne entrano tanti quanti ci stanno; ingrandendoli o rimpicciolendoli (passo Grandezza) cambia anche quanti ne entrano.")
     Group {
         WidgetExtras.forEachIndexed { i, (key, label) ->
             if (i > 0) Divider()
@@ -268,7 +269,7 @@ private fun ExtrasStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
 @Composable
 private fun SizeStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
     val c = LocalAppColors.current
-    Hint("Ingrandisci o rimpicciolisci ogni parte. Senza sovrapposizione, se non c'è più spazio si nascondono prima le parti in fondo.")
+    Hint("Ingrandisci o rimpicciolisci ogni parte. Senza sovrapposizione, se non c'è più spazio alcune parti si nascondono.")
     Group {
         SwitchRow("Sovrapposizione", "Ingrandendo un elemento può andare sopra gli altri, così nessuna parte sparisce", checked = cfg.overlap) { set(cfg.copy(overlap = it)) }
     }

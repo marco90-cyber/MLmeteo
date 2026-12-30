@@ -53,7 +53,7 @@ class WidgetPreviewTest {
         File(ctx.filesDir, "forecasts").deleteRecursively()
         if (f != null) ForecastStore.save(ctx, p.id, f)
         WidgetStore.saveAir(ctx, p.id, 34.0)
-        save(name, Widgets.render(ctx, kind, cfg, p, w, h).bitmap)
+        save(name, Widgets.render(WidgetEnv(ctx), kind, cfg, p, w, h).bitmap)
     }
 
     @Test

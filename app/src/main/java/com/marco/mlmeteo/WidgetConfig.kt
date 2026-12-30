@@ -126,6 +126,16 @@ object WidgetStore {
         sp(ctx).edit().remove("c$id").remove("w$id").remove("x$id").apply()
     }
 
+    /** Backup ripristinato: ogni widget ha un numero nuovo. */
+    fun move(ctx: Context, old: IntArray, new: IntArray) {
+        val p = sp(ctx)
+        val saved = old.map { id -> listOf("c", "w").map { p.getString("$it$id", null) } }
+        val e = p.edit()
+        old.forEach { e.remove("c$it").remove("w$it") }
+        new.forEachIndexed { i, id -> saved.getOrNull(i)?.let { (c, w) -> e.putString("c$id", c).putString("w$id", w) } }
+        e.apply()
+    }
+
     /** Widget rimosso dalla pagina Widget: non si aggiorna più (Android non permette all'app di toglierlo dalla Home). */
     fun markRemoved(ctx: Context, id: Int) { sp(ctx).edit().putBoolean("x$id", true).apply() }
     fun isRemoved(ctx: Context, id: Int) = sp(ctx).getBoolean("x$id", false)
@@ -214,8 +224,9 @@ object RadarWidgetData {
         val dens = ctx.resources.displayMetrics.density
         for (id in ids) {
             val place = Widgets.placeFor(ctx, id) ?: continue
-            val (w, h) = Widgets.sizeDp(ctx, m, id, WidgetKind.RADAR)
-            for ((z, x, y) in tilesFor(place.lat, place.lon, w, h, Widgets.bitmapScale(w, h, dens))) {
+            val sizes = Widgets.sizesDp(ctx, m, id, WidgetKind.RADAR)
+            val maxPx = Widgets.maxPixels(ctx, sizes.size)
+            for ((z, x, y) in sizes.flatMap { (w, h) -> tilesFor(place.lat, place.lon, w, h, Widgets.bitmapScale(w, h, dens, maxPx)) }.distinct()) {
                 val f = tileFile(ctx, z, x, y)
                 if (f.exists() && System.currentTimeMillis() - f.lastModified() < 30L * 24 * 3600_000) continue
                 val b = Net.getBytes("https://tile.openstreetmap.org/$z/$x/$y.png") ?: continue
