@@ -1,0 +1,39 @@
+name: Anteprime widget
+
+# Disegna i widget senza telefono e salva le immagini sul ramo provvisorio "anteprime-widget".
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  widget:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+      - name: Disegna
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest --no-daemon --console=plain --stacktrace > build.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            grep -E '^e: ' build.log | sed 's#file:///home/runner/work/[^/]*/[^/]*/##' | head -9 | while IFS= read -r l; do echo "::error::$l"; done
+            echo "::error::$(grep -A25 -E 'FAILED|What went wrong' build.log | head -45 | tr '\n' '|' | cut -c1-3500)"
+          fi
+          exit $code
+      - name: Salva le immagini
+        if: always()
+        run: |
+          [ -d app/build/anteprime ] || exit 0
+          mkdir out && cp app/build/anteprime/*.png out/ && cd out
+          git init -q -b anteprime-widget && git add . 
+          git -c user.name=anteprime -c user.email=noreply@github.com commit -qm "Anteprime widget"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" anteprime-widget
