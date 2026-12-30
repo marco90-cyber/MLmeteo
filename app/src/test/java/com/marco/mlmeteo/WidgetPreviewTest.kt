@@ -104,6 +104,7 @@ class WidgetPreviewTest {
     /** Il widget vero, con i tasti e le zone per i tocchi, come lo mostra il launcher (verticale e orizzontale). */
     @Test
     fun widgetCompleto() {
+        androidx.work.WorkManager.initialize(ctx, androidx.work.Configuration.Builder().build())
         val place = Place("p9", "Palermo", "Sicilia", 38.11, 13.36, cc = "it")
         Prefs.savePlaces(ctx, listOf(place))
         ForecastStore.save(ctx, place.id, forecast(63, true, 11.0, listOf(63, 61, 3, 95, 2, 0)))

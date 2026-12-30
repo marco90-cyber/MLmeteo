@@ -66,6 +66,7 @@ android {
     // i widget si disegnano anche nei test (anteprime senza telefono)
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
     }
     lint {
         checkReleaseBuilds = false
