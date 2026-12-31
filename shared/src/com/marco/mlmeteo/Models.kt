@@ -148,6 +148,13 @@ fun skyOf(code: Int): Sky = when (code) {
     else -> Sky.CLOUDY
 }
 
+/** Intensità della neve per le icone: 1 debole, 2 normale, 3 forte. */
+fun snowLevel(code: Int): Int = when (code) {
+    71, 77, 85 -> 1
+    75, 86 -> 3
+    else -> 2
+}
+
 fun conditionText(code: Int, isDay: Boolean = true): String = when (code) {
     0 -> if (isDay) "Soleggiato" else "Sereno"
     1 -> "Poco nuvoloso"

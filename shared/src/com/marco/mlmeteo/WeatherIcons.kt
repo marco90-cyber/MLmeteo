@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -42,7 +43,7 @@ fun validIconSet(id: Int) = if (IconSets.any { it.first == id }) id else 1
 fun WeatherIcon(code: Int, isDay: Boolean, size: Dp = 32.dp, set: Int = AppState.settings.iconSet, phase: Float = 0f, amp: Float = 0f, accent: Color? = null, onLight: Boolean = false) {
     val c = LocalAppColors.current
     Canvas(Modifier.size(size)) {
-        drawWeather(skyOf(code), isDay, set, accent ?: c.accent, c.ink, phase, amp, onLight)
+        drawWeather(skyOf(code), isDay, set, accent ?: c.accent, c.ink, phase, amp, onLight, snowLevel(code))
     }
 }
 
@@ -51,14 +52,13 @@ private class Pal(
     val accent: Color,
     val ink: Color,
     val k: Float,
-    /** Icona su una capsula chiara: nuvole, neve e sole si scuriscono, così non si perdono sul fondo. */
+    /** Icona su una capsula chiara: nuvole e sole si scuriscono, così non si perdono sul fondo. */
     val onLight: Boolean = false,
 ) {
     private fun adj(kind: String, col: Color): Color {
         if (!onLight || col.alpha < 0.01f) return col
         return when (kind) {
             "cloud" -> androidx.compose.ui.graphics.lerp(col, Color(0xFF5B6B80), 0.62f)
-            "snow" -> androidx.compose.ui.graphics.lerp(col, Color(0xFF3F8FC4), 0.78f)
             "sun" -> androidx.compose.ui.graphics.lerp(col, Color(0xFFF08C00), 0.55f)
             else -> col
         }
@@ -71,39 +71,38 @@ private class Pal(
     private fun rawColor(kind: String): Color = when (set) {
         6 -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFC531); "moon" -> Color(0xFFF4D77A); "drop" -> Color(0xFF3D8BFF)
-            "snow" -> Color(0xFFFFFFFF); "dark" -> Color(0xFF8C99A6); else -> Color(0xFFFFFFFF)
+            "dark" -> Color(0xFF8C99A6); else -> Color(0xFFFFFFFF)
         }
         7 -> when (kind) {
             "sun" -> Color(0xFFFFE29A); "bolt" -> Color(0xFFFFD98A); "moon" -> Color(0xFFFFF1B8); "drop" -> Color(0xFF9EC5FE)
-            "snow" -> Color(0xFFF2F5FA); "dark" -> Color(0xFFB7C0CE); else -> Color(0xFFF2F5FA)
+            "dark" -> Color(0xFFB7C0CE); else -> Color(0xFFF2F5FA)
         }
         8 -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFB300); "moon" -> Color(0xFFF4D77A); "drop" -> Color(0xFF4FA3FF)
-            "snow" -> Color(0xFFDDEEFF); "dark" -> Color(0xFF9AA6B2); else -> Color(0xFFE9EEF4)
+            "dark" -> Color(0xFF9AA6B2); else -> Color(0xFFE9EEF4)
         }
         9 -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFC531); "moon" -> Color(0xFFF4D77A); "drop" -> Color(0xFF4FA3FF)
-            "snow" -> Color(0xFFE8F1FF); "dark" -> Color(0xFF7D8FA3); else -> Color(0xFFDCE4EE)
+            "dark" -> Color(0xFF7D8FA3); else -> Color(0xFFDCE4EE)
         }
         10 -> when (kind) {
             "sun" -> Color(0xFFFF8A3D); "bolt" -> Color(0xFFFFB020); "moon" -> Color(0xFFFFB067); "drop" -> Color(0xFF63B3ED)
-            "snow" -> Color(0xFFE2E8F0); "dark" -> Color(0xFF2D3748); else -> Color(0xFF4A5568)
+            "dark" -> Color(0xFF2D3748); else -> Color(0xFF4A5568)
         }
         12 -> when (kind) {
             "sun", "bolt", "moon" -> accent
-            "drop", "snow" -> androidx.compose.ui.graphics.lerp(accent, Color(0xFF3D8BFF), 0.35f)
+            "drop" -> androidx.compose.ui.graphics.lerp(accent, Color(0xFF3D8BFF), 0.35f)
             "dark" -> androidx.compose.ui.graphics.lerp(accent, Color(0xFF5F6B78), 0.55f)
             else -> androidx.compose.ui.graphics.lerp(accent, Color(0xFFE8ECF2), 0.72f)
         }
         11 -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFC531); "moon" -> Color(0xFFF4D77A); "drop" -> Color(0xFF4FA3FF)
-            "snow" -> Color(0xFFE8F1FF); "dark" -> Color(0xFF8A97A8); else -> Color(0xFFDCE3EC)
+            "dark" -> Color(0xFF8A97A8); else -> Color(0xFFDCE3EC)
         }
         else -> when (kind) {
             "sun", "bolt" -> Color(0xFFFFC64A)
             "moon" -> Color(0xFFF4D77A)
             "drop" -> Color(0xFF5DA8F2)
-            "snow" -> Color(0xFFDDEEFF)
             "dark" -> Color(0xFF7F8E99)
             else -> Color(0xFF9EABB5)
         }
@@ -199,6 +198,22 @@ private fun moonPath(k: Float, cx: Float, cy: Float, r: Float): Path {
     return Path().apply { op(a, b, PathOperation.Difference) }
 }
 
+/** Cristallo di neve: sei bracci con due rametti ciascuno, ruotato di [turn] gradi. */
+private fun crystalPath(k: Float, cx: Float, cy: Float, r: Float, turn: Float): Path = Path().apply {
+    for (i in 0 until 6) {
+        val a = Math.toRadians(i * 60.0 + 30.0 + turn)
+        fun to(dist: Float, ang: Double, fx: Float, fy: Float) =
+            Offset((fx + kotlin.math.cos(ang).toFloat() * dist) * k, (fy + kotlin.math.sin(ang).toFloat() * dist) * k)
+        val tip = to(r, a, cx, cy)
+        moveTo(cx * k, cy * k); lineTo(tip.x, tip.y)
+        val nx = cx + kotlin.math.cos(a).toFloat() * r * 0.55f
+        val ny = cy + kotlin.math.sin(a).toFloat() * r * 0.55f
+        val left = to(r * 0.38f, a - Math.PI / 3, nx, ny)
+        val right = to(r * 0.38f, a + Math.PI / 3, nx, ny)
+        moveTo(left.x, left.y); lineTo(nx * k, ny * k); lineTo(right.x, right.y)
+    }
+}
+
 /** Sole: [rot] gradi di rotazione dei raggi, [pulse] -1..1 allunga/accorcia i raggi. */
 private fun Pal.sun(scope: DrawScope, cx: Float, cy: Float, r: Float, rot: Float = 0f, pulse: Float = 0f) = with(scope) {
     val round = set == 8
@@ -218,9 +233,10 @@ private fun frac(x: Float) = x - kotlin.math.floor(x)
 /**
  * Disegna l'icona. [phase] = cicli di animazione trascorsi, [amp] = intensità 0..1:
  * con amp = 0 l'icona è ferma (identica a quella statica), con amp = 1 è animata del tutto.
+ * [snow] = intensità della neve (vedi snowLevel): decide quanti fiocchi disegnare.
  * Ogni movimento è moltiplicato per [amp], così l'animazione parte e torna ferma senza scatti.
  */
-fun DrawScope.drawWeather(sky: Sky, isDay: Boolean, set: Int, accent: Color, ink: Color, phase: Float = 0f, amp: Float = 0f, onLight: Boolean = false) {
+fun DrawScope.drawWeather(sky: Sky, isDay: Boolean, set: Int, accent: Color, ink: Color, phase: Float = 0f, amp: Float = 0f, onLight: Boolean = false, snow: Int = 2) {
     val k = size.minDimension / 48f
     val p = Pal(set, accent, ink, k, onLight)
     val tw = (2 * Math.PI * phase).toFloat()
@@ -281,16 +297,26 @@ fun DrawScope.drawWeather(sky: Sky, isDay: Boolean, set: Int, accent: Color, ink
 
             Sky.SNOW -> {
                 shape(cloudPath(k, 1f, sway * 1.2f, -8f), "cloud", 2f, 28f)
-                val flakes = listOf(16f to 35f, 24f to 39f, 32f to 35f, 20f to 44f, 28f to 44f)
-                fun flake(x: Float, y: Float, a: Float) {
+                // 1 = debole (2 fiocchi), 2 = normale (3), 3 = forte (5): più sono, più sono piccoli
+                val flakes = when (snow) {
+                    1 -> listOf(18f to 35f, 31f to 41f)
+                    3 -> listOf(13f to 33f, 24f to 33f, 35f to 33f, 18.5f to 42.5f, 29.5f to 42.5f)
+                    else -> listOf(14f to 34.5f, 25f to 41.5f, 36f to 34.5f)
+                }
+                val r = when (snow) { 1 -> 5.4f; 3 -> 4.1f; else -> 5f }
+                // sui fondi chiari il bianco sparirebbe: un contorno azzurro lo tiene leggibile
+                val edge = if (onLight || ink.luminance() < 0.5f) Color(0xFF4C8DBB) else if (set == 6 || set == 10) Color(0xFF8C99A6) else null
+                fun flake(x: Float, y: Float, a: Float, turn: Float = 0f) {
                     if (a <= 0.01f) return
-                    if (set == 6 || set == 10) drawCircle(Color(0xFF8C99A6).copy(alpha = a), 3.1f * k, Offset(x * k, y * k))
-                    drawCircle(color("snow").copy(alpha = a), 2.4f * k, Offset(x * k, y * k))
+                    val path = crystalPath(k, x, y, r, turn)
+                    fun stroke(w: Float) = Stroke(width = w * k, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    if (edge != null) drawPath(path, edge.copy(alpha = a), style = stroke(2.9f))
+                    drawPath(path, Color.White.copy(alpha = a), style = stroke(1.3f))
                 }
                 for ((x, y) in flakes) flake(x, y, still)
                 if (amp > 0.01f) flakes.forEachIndexed { i, (x, _) ->
-                    val o = frac(phase + i / 5f)
-                    flake(x + kotlin.math.sin((o * 2 + i) * Math.PI.toFloat()) * 2f, 32f + o * 14f, amp * (1f - o * o))
+                    val o = frac(phase + i / flakes.size.toFloat())
+                    flake(x + kotlin.math.sin((o * 2 + i) * Math.PI.toFloat()) * 2f, 32f + o * 12f, amp * (1f - o * o), turn = o * 60f)
                 }
             }
 

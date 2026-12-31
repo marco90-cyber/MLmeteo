@@ -409,7 +409,7 @@ object Widgets {
         val ib = Bitmap.createBitmap(px.coerceAtLeast(1), px.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
         val canvas = androidx.compose.ui.graphics.Canvas(ib.asImageBitmap())
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(px.toFloat(), px.toFloat())) {
-            drawWeather(skyOf(code), isDay, set, accent, c.ink, onLight = onLight)
+            drawWeather(skyOf(code), isDay, set, accent, c.ink, onLight = onLight, snow = snowLevel(code))
         }
         return ib
     }

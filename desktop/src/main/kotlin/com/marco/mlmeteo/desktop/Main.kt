@@ -211,7 +211,7 @@ fun weatherBitmap(code: Int, isDay: Boolean, set: Int, c: AppColors, px: Int, al
     val bmp = ImageBitmap(px, px)
     val canvas = Canvas(bmp)
     CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, canvas, Size(px.toFloat(), px.toFloat())) {
-        drawWeather(skyOf(code), isDay, set, c.accent, c.ink)
+        drawWeather(skyOf(code), isDay, set, c.accent, c.ink, snow = snowLevel(code))
         if (alert > 0) {
             drawCircle(Color.White, px * 0.2f, Offset(px * 0.78f, px * 0.22f))
             drawCircle(alertColor(alert), px * 0.16f, Offset(px * 0.78f, px * 0.22f))

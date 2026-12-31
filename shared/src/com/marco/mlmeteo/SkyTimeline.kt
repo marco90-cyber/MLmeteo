@@ -349,7 +349,7 @@ private fun DrawScope.drawSkyTimeline(
         val icon = 28.dp.toPx()
         val top = skyH + 8.dp.toPx()
         inset(cx - icon / 2, top, w - cx - icon / 2, size.height - top - icon) {
-            drawWeather(skyOf(h.code), h.isDay, AppState.settings.iconSet, c.accent, ink)
+            drawWeather(skyOf(h.code), h.isDay, AppState.settings.iconSet, c.accent, ink, snow = snowLevel(h.code))
         }
         if (i == sel) drawRoundRect(c.accent, Offset(cx - 22.dp.toPx(), skyH + 40.dp.toPx()), Size(44.dp.toPx(), 24.dp.toPx()), CornerRadius(12.dp.toPx()))
         label(m, fmt.temp(h.temp), cx, skyH + 41.dp.toPx(), if (i == sel) c.bg else ink, 16, FontWeight.ExtraBold)
