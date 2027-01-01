@@ -100,7 +100,7 @@ class WidgetPreviewTest {
         shot("i3_ora_medio", m, 370, 295, night, slim)
         shot("i4_ora_con_giorni", m, 370, 400, sun, WidgetCfg(showRain = false))
         shot("i5_ora_tutto", m, 370, 560, rain, WidgetCfg(extras = all))
-        shot("i6_ora_stretto", m, 180, 295, sun, WidgetCfg(showDays = false, showRain = false, extras = emptyList()), place = 2)
+        shot("i6_ora_stretto", m, 180, 400, sun, WidgetCfg(showDays = false, showRain = false, extras = emptyList()), place = 2)
         shot("i7_ora_grande", m, 440, 368, cloudy, slim.copy(sizes = slim.sizes + ("clock" to 130)))
         shot("i8_ora_spenta", m, 440, 368, cloudy, slim.copy(showClock = false), place = 2)
         shot("i9_ora_trasparente", m, 370, 295, night, slim.copy(opacity = 0))
@@ -166,6 +166,10 @@ class WidgetPreviewTest {
             m.updateAppWidgetOptions(id, Bundle().apply {
                 putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(440f, h.toFloat())))
             })
+            // finti launcher e sistema aggiornano anche loro il widget, su un altro thread: si aspetta che finiscano
+            val idle = java.util.concurrent.CountDownLatch(1)
+            Widgets.background(ctx) { idle.countDown() }
+            assertTrue(idle.await(60, java.util.concurrent.TimeUnit.SECONDS))
             repeat(2) { Widgets.update(ctx, m, id, WidgetKind.WEATHER) }
             val v = shadowOf(m).getViewFor(id)
             val box = v.findViewById<android.view.ViewGroup>(R.id.widget_clock)

@@ -845,10 +845,12 @@ object Widgets {
             val k = over("clock"); val size = clock.drawn(k)
             val digits = dp(if (clock.below) clock.size else clock.height) // altezza in cui si centra l'ora
             val fm = p.heavy(size, c.ink).fontMetrics
+            // con certi cieli l'accento è quasi uguale al testo: i minuti prendono allora il grigio del testo secondario
+            val near = maxOf(kotlin.math.abs(c.accent.red - c.ink.red), kotlin.math.abs(c.accent.green - c.ink.green), kotlin.math.abs(c.accent.blue - c.ink.blue)) < 0.16f
             spec = ClockSpec(
                 left = padDp, top = (y + digits / 2 - (fm.descent - fm.ascent) / 2) / p.scale, right = (w - right) / p.scale + 6f,
                 size = size, daySize = clock.daySize * k, dateSize = clock.dateSize * k, below = clock.below,
-                clock24 = s.clock24, ink = c.ink, accent = c.accent, dim = c.inkDim, shadow = p.shadow, onDark = c.dark,
+                clock24 = s.clock24, ink = c.ink, accent = if (near) c.inkDim else c.accent, dim = c.inkDim, shadow = p.shadow, onDark = c.dark,
             )
             if (!live) drawClock(p, spec)
             y += dp(clock.height) + gap
