@@ -8,4 +8,21 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- ora e data nei widget; con lo sfondo trasparente il testo ha un'ombra -->
+    <style name="WidgetClock">
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="WidgetClock.ShadowDark">
+        <item name="android:shadowColor">#AA000000</item>
+        <item name="android:shadowDy">2</item>
+        <item name="android:shadowRadius">8</item>
+    </style>
+    <style name="WidgetClock.ShadowLight">
+        <item name="android:shadowColor">#99FFFFFF</item>
+        <item name="android:shadowDy">2</item>
+        <item name="android:shadowRadius">8</item>
+    </style>
 </resources>

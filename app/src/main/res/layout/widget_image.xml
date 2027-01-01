@@ -22,6 +22,14 @@
         <ImageView android:id="@+id/zone_days" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:scaleType="fitXY" android:visibility="gone" android:importantForAccessibility="no" />
     </LinearLayout>
+    <!-- ora e data: il contenuto (widget_clock*.xml) arriva da Widgets.clockViews -->
+    <FrameLayout
+        android:id="@+id/widget_clock"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:visibility="gone" />
     <ImageView
         android:id="@+id/widget_alert"
         android:layout_width="34dp"

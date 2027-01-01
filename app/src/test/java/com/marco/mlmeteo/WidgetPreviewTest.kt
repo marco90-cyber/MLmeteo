@@ -92,6 +92,18 @@ class WidgetPreviewTest {
         shot("e4_sovrapposto", m, 370, 295, sun, WidgetCfg(overlap = true, sizes = mapOf("currentTemp" to 150, "hoursIcon" to 130, "extras" to 80)))
         shot("e5_grande", m, 370, 400, rain, WidgetCfg(sizes = mapOf("hoursText" to 130, "hoursIcon" to 130, "daysText" to 120, "name" to 130)))
         shot("e6_solo_giorni", m, 370, 190, rain, WidgetCfg(showCurrent = false, showHours = false, extras = emptyList()))
+        // ora e data: compaiono solo quando c'è posto per tutto il resto
+        val cloudy = forecast(3, true, 10.0, listOf(3, 2, 3, 0))
+        val slim = WidgetCfg(showDays = false, showRain = false, extras = listOf("wind", "feels", "sun", "uv", "humidity", "pressure"), sizes = mapOf("hoursIcon" to 75))
+        shot("i1_ora_basso", m, 440, 236, cloudy, slim, place = 2)
+        shot("i2_ora_alto", m, 440, 368, cloudy, slim, place = 2)
+        shot("i3_ora_medio", m, 370, 295, night, slim)
+        shot("i4_ora_con_giorni", m, 370, 400, sun, WidgetCfg(showRain = false))
+        shot("i5_ora_tutto", m, 370, 560, rain, WidgetCfg(extras = all))
+        shot("i6_ora_stretto", m, 180, 295, sun, WidgetCfg(showDays = false, showRain = false, extras = emptyList()), place = 2)
+        shot("i7_ora_grande", m, 440, 368, cloudy, slim.copy(sizes = slim.sizes + ("clock" to 130)))
+        shot("i8_ora_spenta", m, 440, 368, cloudy, slim.copy(showClock = false), place = 2)
+        shot("i9_ora_trasparente", m, 370, 295, night, slim.copy(opacity = 0))
         shot("f1_mini_sole", WidgetKind.MINI, 88, 88, sun)
         shot("f2_mini_notte", WidgetKind.MINI, 88, 88, night)
         shot("f3_mini_2x2", WidgetKind.MINI, 180, 190, rain)
@@ -133,6 +145,42 @@ class WidgetPreviewTest {
                 val b = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
                 v.draw(android.graphics.Canvas(b))
                 save(name, b)
+            }
+        }
+    }
+
+    /** L'orologio vero sopra l'immagine: c'è nel widget alto, non in quello basso; aggiornando non si raddoppia. */
+    @Test
+    fun orologio() {
+        val place = Place("p8", "San Giovanni la Punta", "Sicilia", 37.58, 15.09, cc = "it")
+        Prefs.savePlaces(ctx, listOf(place))
+        ForecastStore.save(ctx, place.id, forecast(3, true, 10.0, listOf(3, 2, 3, 0)))
+        val m = AppWidgetManager.getInstance(ctx)
+        val slim = WidgetCfg(showDays = false, showRain = false, extras = listOf("wind", "feels", "sun", "uv", "humidity", "pressure"), sizes = mapOf("hoursIcon" to 75))
+        for ((name, h, cfg) in listOf(
+            Triple("l1_orologio_basso", 236, slim), Triple("l2_orologio_alto", 368, slim),
+            Triple("l3_orologio_trasparente", 368, slim.copy(opacity = 0, textMode = "light")),
+        )) {
+            val id = shadowOf(m).createWidget(WidgetMedium::class.java, R.layout.widget_image)
+            WidgetStore.save(ctx, id, cfg)
+            m.updateAppWidgetOptions(id, Bundle().apply {
+                putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(SizeF(440f, h.toFloat())))
+            })
+            repeat(2) { Widgets.update(ctx, m, id, WidgetKind.WEATHER) }
+            val v = shadowOf(m).getViewFor(id)
+            val box = v.findViewById<android.view.ViewGroup>(R.id.widget_clock)
+            assertEquals(if (h > 300) View.VISIBLE else View.GONE, box.visibility)
+            assertEquals(if (h > 300) 1 else 0, box.childCount)
+            val d = ctx.resources.displayMetrics.density
+            val pw = (440 * d).toInt(); val ph = (h * d).toInt()
+            v.measure(View.MeasureSpec.makeMeasureSpec(pw, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(ph, View.MeasureSpec.EXACTLY))
+            v.layout(0, 0, pw, ph)
+            val b = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            v.draw(android.graphics.Canvas(b))
+            save(name, b)
+            if (h > 300) {
+                val hh = v.findViewById<android.widget.TextView>(R.id.clock_hours).text.toString()
+                assertTrue("ora: $hh", hh.length == 2 && hh.toInt() in 0..23)
             }
         }
     }

@@ -14,6 +14,8 @@ enum class WidgetKind { WEATHER, MINI, RADAR, RAIN }
 /** Impostazioni di un singolo widget, scelte con la procedura guidata. */
 data class WidgetCfg(
     val place: String = "main",
+    /** Ora e data in alto: compaiono solo quando il widget è abbastanza grande. */
+    val showClock: Boolean = true,
     val showCurrent: Boolean = true,
     val showHours: Boolean = true,
     val showRain: Boolean = true,
@@ -42,7 +44,7 @@ data class WidgetCfg(
         // i widget di prima avevano una sola grandezza ("current") per icona e temperatura
         (sizes[key] ?: (if (key.startsWith("current")) sizes["current"] else null) ?: 100).coerceIn(50, 200) / 100f
     fun toJson(): String = JSONObject().apply {
-        put("place", place); put("showCurrent", showCurrent); put("showHours", showHours); put("showRain", showRain)
+        put("place", place); put("showClock", showClock); put("showCurrent", showCurrent); put("showHours", showHours); put("showRain", showRain)
         put("showDays", showDays); put("showAlert", showAlert); put("showUpdated", showUpdated)
         put("overlap", overlap)
         put("extras", JSONArray(extras)); put("opacity", opacity); put("colorMode", colorMode); put("customColor", customColor)
@@ -58,6 +60,7 @@ data class WidgetCfg(
                 val o = JSONObject(s)
                 WidgetCfg(
                     place = o.optString("place", def.place),
+                    showClock = o.optBoolean("showClock", def.showClock),
                     showCurrent = o.optBoolean("showCurrent", def.showCurrent),
                     showHours = o.optBoolean("showHours", def.showHours),
                     showRain = o.optBoolean("showRain", def.showRain),
@@ -95,6 +98,7 @@ val WidgetExtras = listOf(
 
 /** Elementi di cui si può cambiare la grandezza. */
 val WidgetSizeKeys = listOf(
+    "clock" to "Ora e data",
     "name" to "Località",
     "condition" to "Descrizione del tempo",
     "currentIcon" to "Meteo attuale: icona",

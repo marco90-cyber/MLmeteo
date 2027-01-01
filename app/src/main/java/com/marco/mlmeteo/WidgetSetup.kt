@@ -220,8 +220,10 @@ private fun PlaceStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
 
 @Composable
 private fun ContentStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
-    Hint("Il widget sceglie da solo la disposizione migliore. Se lo spazio non basta, si nascondono prima il grafico pioggia, poi i giorni, i dati extra e le ore.")
+    Hint("Il widget sceglie da solo la disposizione migliore. Se lo spazio non basta, si nascondono prima l'ora e la data, poi il grafico pioggia, i giorni, i dati extra e le ore.")
     Group {
+        SwitchRow("Ora e data", "In alto, solo quando il widget è abbastanza grande", checked = cfg.showClock) { set(cfg.copy(showClock = it)) }
+        Divider()
         SwitchRow("Meteo attuale", "Icona, temperatura, tempo, massima e minima", checked = cfg.showCurrent) { set(cfg.copy(showCurrent = it)) }
         Divider()
         SwitchRow("Prossime ore", "Icona e temperatura ora per ora", checked = cfg.showHours) { set(cfg.copy(showHours = it)) }
@@ -275,6 +277,7 @@ private fun SizeStep(cfg: WidgetCfg, set: (WidgetCfg) -> Unit) {
     }
     val shown = WidgetSizeKeys.filter { (k, _) ->
         when (k) {
+            "clock" -> cfg.showClock
             "name" -> true
             "currentIcon", "currentTemp", "condition" -> cfg.showCurrent
             "extras" -> cfg.extras.isNotEmpty()
@@ -407,7 +410,7 @@ fun WidgetsScreen() {
         }
         SectionTitle("Tipi di widget")
         Group {
-            SettingRow("MLMeteo", "Si adatta alla grandezza: meteo, dati extra, ore, pioggia e giorni", Icons.Filled.Widgets)
+            SettingRow("MLMeteo", "Si adatta alla grandezza: meteo, dati extra, ore, pioggia, giorni, ora e data", Icons.Filled.Widgets)
             Divider()
             SettingRow("Pioggia", "Grafico di probabilità e millimetri nelle prossime ore", Icons.Filled.WaterDrop)
             Divider()

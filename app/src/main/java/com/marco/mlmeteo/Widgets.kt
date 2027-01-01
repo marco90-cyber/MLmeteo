@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.material.icons.Icons
@@ -299,7 +300,7 @@ object Widgets {
             val cfg = WidgetStore.cfg(ctx, id)
             val place = env.place(cfg)
             val busy = refreshing(ctx)
-            val r = render(env, kind, cfg, place, wDp, hDp, busy, maxPx)
+            val r = render(env, kind, cfg, place, wDp, hDp, busy, maxPx, live = true)
             val rv = RemoteViews(ctx.packageName, R.layout.widget_image)
             rv.setImageViewBitmap(R.id.widget_image, r.bitmap)
             rv.setContentDescription(R.id.widget_image, spoken(env, place))
@@ -317,6 +318,14 @@ object Widgets {
                     rv.setOnClickPendingIntent(viewId, action(ctx, id, what, i + 1))
                 }
             }
+            // ora e data: un orologio vero di Android sopra l'immagine, così cambia da solo ogni minuto
+            rv.removeAllViews(R.id.widget_clock)
+            val clock = r.clock
+            if (clock != null) {
+                rv.addView(R.id.widget_clock, clockViews(ctx, clock))
+                rv.setViewPadding(R.id.widget_clock, (clock.left * dens).roundToInt(), (clock.top * dens).roundToInt(), (clock.right * dens).roundToInt(), 0)
+            }
+            rv.setViewVisibility(R.id.widget_clock, if (clock != null) View.VISIBLE else View.GONE)
             // aggiorna
             val showRefresh = kind != WidgetKind.MINI && wDp >= 140 && hDp >= 56
             val c = colors(env, cfg, env.forecast(place)?.current)
@@ -345,6 +354,30 @@ object Widgets {
             return rv
     }
 
+    /** L'orologio del widget: ore e minuti di due colori, giorno e data a destra (o sotto, se è stretto). */
+    private fun clockViews(ctx: Context, k: ClockSpec): RemoteViews {
+        // l'ombra del testo non si può cambiare da qui: ogni tipo ha il suo layout
+        val rv = RemoteViews(ctx.packageName, when {
+            !k.shadow -> R.layout.widget_clock
+            k.onDark -> R.layout.widget_clock_shadow_dark
+            else -> R.layout.widget_clock_shadow_light
+        })
+        fun set(id: Int, format: String, size: Float, color: Color) {
+            rv.setCharSequence(id, "setFormat24Hour", format)
+            rv.setCharSequence(id, "setFormat12Hour", format)
+            rv.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_DIP, size)
+            rv.setTextColor(id, color.toArgb())
+        }
+        set(R.id.clock_hours, if (k.clock24) "HH" else "h", k.size, k.ink)
+        set(R.id.clock_minutes, ":mm", k.size, k.accent)
+        set(R.id.clock_weekday, "EEEE", k.daySize, k.ink)
+        set(R.id.clock_date, "d MMMM", k.dateSize, k.dim)
+        set(R.id.clock_below, "EEE d MMMM", k.dateSize, k.ink)
+        rv.setViewVisibility(R.id.clock_side, if (k.below) View.GONE else View.VISIBLE)
+        rv.setViewVisibility(R.id.clock_below, if (k.below) View.VISIBLE else View.GONE)
+        return rv
+    }
+
     /** Quello che legge TalkBack. */
     private fun spoken(env: WidgetEnv, place: Place?): String {
         val f = env.forecast(place) ?: return "MLMeteo"
@@ -364,7 +397,7 @@ object Widgets {
         p.cv.drawText(p.fit(t2, "Tienilo premuto per toglierlo", p.w - p.dp(16f)), p.w / 2f, p.h / 2f + p.dp(14f), t2)
         val rv = RemoteViews(env.ctx.packageName, R.layout.widget_image)
         rv.setImageViewBitmap(R.id.widget_image, p.bmp)
-        listOf(R.id.zone_main, R.id.zone_hours, R.id.zone_rain, R.id.zone_days, R.id.widget_alert, R.id.widget_alert2,
+        listOf(R.id.zone_main, R.id.zone_hours, R.id.zone_rain, R.id.zone_days, R.id.widget_clock, R.id.widget_alert, R.id.widget_alert2,
             R.id.widget_refresh, R.id.widget_settings).forEach { rv.setViewVisibility(it, View.GONE) }
         return rv
     }
@@ -433,13 +466,23 @@ object Widgets {
         walk(v.root)
     }
 
-    class Rendered(val bitmap: Bitmap, val zones: List<Pair<String, Float>>)
+    class Rendered(val bitmap: Bitmap, val zones: List<Pair<String, Float>>, val clock: ClockSpec? = null)
 
-    fun render(env: WidgetEnv, kind: WidgetKind, cfg: WidgetCfg, place: Place?, wDp: Int, hDp: Int, busy: Boolean = false, maxPx: Int = 1_400_000): Rendered {
+    /** Ora e data nel widget: posizione e grandezze in dp, colori. */
+    class ClockSpec(
+        val left: Float, val top: Float, val right: Float,
+        val size: Float, val daySize: Float, val dateSize: Float,
+        /** Widget stretto: la data va sotto l'ora invece che a destra. */
+        val below: Boolean,
+        val clock24: Boolean, val ink: Color, val accent: Color, val dim: Color, val shadow: Boolean, val onDark: Boolean,
+    )
+
+    /** [live] = per il widget vero: l'ora non si disegna nell'immagine, ci pensa l'orologio di Android. */
+    fun render(env: WidgetEnv, kind: WidgetKind, cfg: WidgetCfg, place: Place?, wDp: Int, hDp: Int, busy: Boolean = false, maxPx: Int = 1_400_000, live: Boolean = false): Rendered {
         val f = env.forecast(place)
         val p = Pen(env, cfg, wDp, hDp, f?.current, maxPx)
         return when (kind) {
-            WidgetKind.WEATHER -> drawWeatherWidget(p, wDp, hDp, place, f, busy)
+            WidgetKind.WEATHER -> drawWeatherWidget(p, wDp, hDp, place, f, busy, live)
             WidgetKind.MINI -> Rendered(drawMini(p, wDp, hDp, f), emptyList())
             WidgetKind.RADAR -> Rendered(drawRadar(p, wDp, hDp, place, busy), emptyList())
             WidgetKind.RAIN -> Rendered(drawRainWidget(p, wDp, hDp, place, f, busy), emptyList())
@@ -580,10 +623,56 @@ object Widgets {
     }
 
     /**
-     * Si adatta alla grandezza. Prima si decide cosa entra (meteo attuale, ore, dati extra, giorni, pioggia),
-     * poi lo spazio che avanza fa crescere le capsule, la temperatura e gli spazi tra le parti.
+     * Quanto spazio prende l'orologio. Si misura sui testi più larghi ("mercoledì", "28 settembre"),
+     * così la grandezza non cambia da un giorno all'altro. [k] = grandezza scelta, [taken] = dp occupati a destra dai tasti.
      */
-    private fun drawWeatherWidget(p: Pen, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean): Rendered {
+    private class ClockPlan(p: Pen, wDp: Int, padDp: Float, k: Float, taken: Float) {
+        private val avail = wDp - padDp * 2 - taken
+        /** Larghezza dell'ora per ogni dp di grandezza. */
+        private val perDp = p.heavy(100f, p.c.ink).measureText("00:00") / p.dp(100f)
+        private val sideDp = maxOf(p.text(17f * k, p.c.ink, true).measureText("mercoledì"), p.text(15f * k, p.c.inkDim).measureText("28 settembre")) / p.scale + 14f
+        private val fitSide = (avail - sideDp) / perDp
+        val below = wDp < 240 || fitSide < 36f * k.coerceAtMost(1f)
+        private val fit = if (below) avail / perDp else fitSide
+        val daySize = 17f * k
+        val dateSize = (if (below) 13f else 15f) * k
+        var size = minOf((if (below) 40f else 52f) * k, fit)
+        val maxSize = minOf((if (below) 50f else 68f) * k, fit)
+        val ok = size >= 20f
+        val height: Float get() = if (below) size * 1.06f + dateSize * 1.2f else maxOf(size, 40f)
+        /** Ingrandita rispetto allo spazio (sovrapposizione), senza uscire dai bordi. */
+        fun drawn(over: Float) = (size * over).coerceAtMost(fit)
+    }
+
+    /** Ora e data ferme nell'immagine (anteprima nelle impostazioni), nello stesso punto dell'orologio vero. */
+    private fun drawClock(p: Pen, k: ClockSpec) {
+        val now = java.time.LocalDateTime.now()
+        fun txt(pattern: String) = now.format(java.time.format.DateTimeFormatter.ofPattern(pattern, java.util.Locale.ITALY))
+        fun height(x: Paint) = x.fontMetrics.let { it.descent - it.ascent }
+        val hp = p.heavy(k.size, k.ink)
+        val x = p.dp(k.left); val top = p.dp(k.top); val right = p.w - p.dp(k.right)
+        val hh = txt(if (k.clock24) "HH" else "h")
+        val base = top - hp.fontMetrics.ascent
+        p.cv.drawText(hh, x, base, hp)
+        val hw = hp.measureText(hh)
+        p.cv.drawText(txt(":mm"), x + hw, base, p.heavy(k.size, k.accent))
+        if (k.below) {
+            val dp = p.text(k.dateSize, k.ink, true)
+            p.cv.drawText(txt("EEE d MMMM"), x, top + height(hp) - dp.fontMetrics.ascent, dp)
+        } else {
+            val wp = p.text(k.daySize, k.ink, true, Paint.Align.RIGHT)
+            val dp = p.text(k.dateSize, k.dim, align = Paint.Align.RIGHT)
+            val y = top + (height(hp) - height(wp) - height(dp)) / 2
+            p.cv.drawText(txt("EEEE"), right, y - wp.fontMetrics.ascent, wp)
+            p.cv.drawText(txt("d MMMM"), right, y + height(wp) - dp.fontMetrics.ascent, dp)
+        }
+    }
+
+    /**
+     * Si adatta alla grandezza. Prima si decide cosa entra (meteo attuale, ore, dati extra, giorni, pioggia;
+     * ora e data solo se non tolgono spazio a niente), poi lo spazio che avanza fa crescere le capsule, la temperatura e gli spazi tra le parti.
+     */
+    private fun drawWeatherWidget(p: Pen, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean, live: Boolean): Rendered {
         val cfg = p.cfg; val c = p.c; val fmt = p.fmt; val s = p.s; val w = p.w; val h = p.h; val cv = p.cv
         fun dp(v: Float) = p.dp(v)
         p.background()
@@ -657,15 +746,18 @@ object Widgets {
         fun plan(key: String) = if (ov) 1f else cfg.size(key)
         fun over(key: String) = if (ov) cfg.size(key) else 1f
         val narrow = wDp < 240
-        val titled = narrow || hDp >= 380 || !cfg.showCurrent // il nome ha una riga tutta sua
         val sHero = maxOf(plan("currentIcon"), plan("currentTemp"))
-        val nameSp = (if (narrow) 17f else if (titled) 21f else 17f) * plan("name")
-        val condSp = (if (titled && !narrow) 15f else 13f) * plan("condition")
-        val titleDp = if (!titled) 0f else maxOf(nameSp + 8f, if (hasRefresh && cfg.showUpdated && narrow) 40f else 0f)
-        var heroDp = if (!cfg.showCurrent) 0f else if (narrow) 50f * sHero else maxOf(58f * sHero, nameSp.takeIf { !titled }?.let { it + condSp + 22f } ?: 0f)
-        val underDp = if (narrow && cfg.showCurrent) condSp + 6f + (if (today != null) 18f else 0f) else 0f
+        /** Nome e meteo attuale, per un'altezza di [height] dp; [top] = sono in cima, accanto al tasto ⟳. */
+        class Head(height: Float, top: Boolean) {
+            val titled = narrow || height >= 380f || !cfg.showCurrent // il nome ha una riga tutta sua
+            val nameSp = (if (narrow) 17f else if (titled) 21f else 17f) * plan("name")
+            val condSp = (if (titled && !narrow) 15f else 13f) * plan("condition")
+            val titleDp = if (!titled) 0f else maxOf(nameSp + 8f, if (top && hasRefresh && cfg.showUpdated && narrow) 40f else 0f)
+            val heroDp = if (!cfg.showCurrent) 0f else if (narrow) 50f * sHero else maxOf(58f * sHero, nameSp.takeIf { !titled }?.let { it + condSp + 22f } ?: 0f)
+            val underDp = if (narrow && cfg.showCurrent) condSp + 6f + (if (today != null) 18f else 0f) else 0f
+            val total = titleDp + heroDp + underDp
+        }
         val g = 8f
-        var free = hDp - padDp * 2 - titleDp - heroDp - underDp
 
         // capsule delle ore e dei giorni: compatte, oppure complete con le righe di dettaglio
         class Item(val label: String, val code: Int, val isDay: Boolean, val temp: String, val min: String?, val details: List<String>)
@@ -684,11 +776,27 @@ object Widgets {
         fun detailRows(items: List<Item>) = (items.maxOfOrNull { it.details.size } ?: 0) + (if (items.any { it.min != null }) 1 else 0)
         fun fullDp(items: List<Item>, isz: Float, ts: Float) = 27f + 22.5f * ts + 28f * isz + 15f * ts * detailRows(items)
 
+        // ora e data: solo se tutto quello che hai scelto ci sta lo stesso. Il conto non guarda il tempo che fa
+        // (pioggia contata sempre come se ci fosse), altrimenti l'orologio apparirebbe e sparirebbe da un giorno all'altro
+        val sEx = plan("extras"); val stripDp = 27f * sEx
+        val clock = if (cfg.showClock) ClockPlan(p, wDp, padDp, plan("clock"), (w - pad - right) / p.scale + 6f).takeIf { k ->
+            val below = hDp - k.height - g
+            var need = Head(below, false).total
+            if (cfg.showHours) need += 27f + 22.5f * hTs + 28f * hIs + 15f * hTs * rainLines(80.0, 5.0).size + g
+            if (ex.isNotEmpty()) need += stripDp + g
+            if (cfg.showDays) need += smallDp(dIs, dTs) + g
+            if (cfg.showRain) need += 34f + 34f * plan("rain") + g
+            k.ok && below - padDp * 2 >= need
+        } else null
+        val head = if (clock != null) Head(hDp - clock.height - g, false) else Head(hDp.toFloat(), true)
+        val titled = head.titled; val nameSp = head.nameSp; val condSp = head.condSp; val titleDp = head.titleDp; val underDp = head.underDp
+        var heroDp = head.heroDp
+        var free = hDp - padDp * 2 - head.total - (if (clock != null) clock.height + g else 0f)
+
         // cosa entra, in ordine di importanza
         fun take(want: Float): Boolean = (free >= want + g).also { if (it) free -= want + g }
         var hoursDp = if (hourItems.isNotEmpty() && take(smallDp(hIs, hTs))) smallDp(hIs, hTs) else 0f
         // dati extra: una striscia (o due) con gli elementi distribuiti
-        val sEx = plan("extras"); val stripDp = 27f * sEx
         val exPaint = p.text(13f * sEx, c.ink, true)
         val exRows = ArrayList<List<Pair<ImageVector, String>>>()
         run {
@@ -709,14 +817,17 @@ object Widgets {
             val want = if (wet) 34f + 34f * plan("rain") else 18f
             if (take(want)) rainDp = want
         }
-        if (strips == 1 && exRows.size > 1 && take(stripDp)) strips = 2
+        // con l'orologio la seconda striscia non deve togliere i dettagli alle ore
+        val keep = if (clock != null && hoursDp > 0) fullDp(hourItems, hIs, hTs) - hoursDp else 0f
+        if (strips == 1 && exRows.size > 1 && free >= stripDp + g + keep && take(stripDp)) strips = 2
         // lo spazio che avanza: capsule complete, poi temperatura più grande, poi grafico più alto
         fun grow(now: Float, to: Float): Float = if (now > 0 && to > now && free >= to - now) { free -= to - now; to } else now
         val hoursFull = hoursDp > 0 && grow(hoursDp, fullDp(hourItems, hIs, hTs)).let { val ok = it > hoursDp; hoursDp = it; ok }
         val daysFull = daysDp > 0 && grow(daysDp, fullDp(dayItems, dIs, dTs)).let { val ok = it > daysDp; daysDp = it; ok }
+        if (clock != null) { val from = clock.height; clock.size = minOf(clock.maxSize, clock.size + free * 0.35f); free -= clock.height - from }
         if (heroDp > 0) { val more = minOf(free * 0.5f, heroDp * 0.45f); heroDp += more; free -= more }
         if (rainDp > 0 && wet) { val more = minOf(free * 0.6f, 50f); rainDp += more; free -= more }
-        val parts = listOf(hoursDp, daysDp, rainDp).count { it > 0 } + strips
+        val parts = listOf(hoursDp, daysDp, rainDp).count { it > 0 } + strips + (if (clock != null) 1 else 0)
         val gap = dp(g + (free / (parts + 1)).coerceIn(0f, 10f))
         free -= (gap / p.scale - g) * parts
 
@@ -727,13 +838,31 @@ object Widgets {
             if (end > zoneStart) { zones += name to (end - zoneStart); zoneStart = end }
         }
 
+        // ---------------- ora e data
+        var y = pad
+        var spec: ClockSpec? = null
+        if (clock != null) {
+            val k = over("clock"); val size = clock.drawn(k)
+            val digits = dp(if (clock.below) clock.size else clock.height) // altezza in cui si centra l'ora
+            val fm = p.heavy(size, c.ink).fontMetrics
+            spec = ClockSpec(
+                left = padDp, top = (y + digits / 2 - (fm.descent - fm.ascent) / 2) / p.scale, right = (w - right) / p.scale + 6f,
+                size = size, daySize = clock.daySize * k, dateSize = clock.dateSize * k, below = clock.below,
+                clock24 = s.clock24, ink = c.ink, accent = c.accent, dim = c.inkDim, shadow = p.shadow, onDark = c.dark,
+            )
+            if (!live) drawClock(p, spec)
+            y += dp(clock.height) + gap
+        }
+        // sotto l'orologio il nome non ha più il tasto ⟳ accanto
+        val nameRight = if (clock != null) w - pad else right
+
         // ---------------- nome e meteo attuale
         // quello che resta centra il contenuto; con il nome in alto lo spazio va sotto il titolo
         val slack = dp((free / 2).coerceAtLeast(0f))
-        var y = pad + if (titled) 0f else slack
+        if (!titled) y += slack
         if (titled) {
             val np = p.heavy(nameSp * over("name"), c.ink)
-            val t = if (ov) place.name else p.shrink(np, place.name, right - pad, 13f)
+            val t = if (ov) place.name else p.shrink(np, place.name, nameRight - pad, 13f)
             cv.drawText(t, pad, y + dp(nameSp) * 0.9f, np)
             y += dp(titleDp) + slack
         }
@@ -742,7 +871,7 @@ object Widgets {
             var ic = hh * plan("currentIcon") / sHero
             val tp = p.heavy(heroDp * 0.95f * plan("currentTemp") / sHero, c.ink)
             // a destra della temperatura servono almeno 96 dp per il testo
-            val room = if (narrow) w - pad * 2 else (if (titled) w - pad else right) - pad - dp(110f)
+            val room = if (narrow) w - pad * 2 else (if (titled) w - pad else nameRight) - pad - dp(110f)
             val need = ic * 0.92f + dp(8f) + tp.measureText(tempStr)
             if (need > room) { val k = (room / need).coerceAtLeast(0.4f); ic *= k; tp.textSize *= k }
             val tx = pad + ic * 0.92f + dp(8f)
@@ -757,7 +886,7 @@ object Widgets {
                 lines += cond to p.text(condSp * over("condition"), if (titled) c.ink else c.inkDim, titled)
                 if (today != null) lines += range(p, today) to p.text(if (titled) 15f else 14f, c.ink, true)
                 if (titled && cur.feels.ok()) lines += "Percepita ${fmt.temp(cur.feels)}" to p.text(13f, c.inkDim)
-                drawLines(p, lines, after, mid, (if (titled) w - pad else right) - after)
+                drawLines(p, lines, after, mid, (if (titled) w - pad else nameRight) - after)
             }
             y += hh
             if (narrow) {
@@ -868,7 +997,7 @@ object Widgets {
             val last = zones.removeAt(zones.lastIndex)
             zones += last.first to (last.second + hDp - zoneStart)
         }
-        return Rendered(p.bmp, zones)
+        return Rendered(p.bmp, zones, spec)
     }
 
     /** Righe di testo una sotto l'altra, centrate in altezza su [mid]; quelle lunghe si rimpiccioliscono. */
