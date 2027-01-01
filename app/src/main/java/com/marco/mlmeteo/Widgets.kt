@@ -670,7 +670,8 @@ object Widgets {
 
     /**
      * Si adatta alla grandezza. Prima si decide cosa entra (meteo attuale, ore, dati extra, giorni, pioggia;
-     * ora e data solo se non tolgono spazio a niente), poi lo spazio che avanza fa crescere le capsule, la temperatura e gli spazi tra le parti.
+     * ora e data solo se non tolgono spazio a niente), poi lo spazio che avanza fa crescere le capsule,
+     * l'ora, la temperatura e gli spazi tra le parti.
      */
     private fun drawWeatherWidget(p: Pen, wDp: Int, hDp: Int, place: Place?, f: Forecast?, busy: Boolean, live: Boolean): Rendered {
         val cfg = p.cfg; val c = p.c; val fmt = p.fmt; val s = p.s; val w = p.w; val h = p.h; val cv = p.cv
